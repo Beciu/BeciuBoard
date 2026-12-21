@@ -227,8 +227,10 @@ public class Ver2DictEncoder implements DictEncoder {
         writeCharacters(ptNode.mChars, ptNode.hasSeveralChars(), codePointToOneByteCodeMap);
         writeFrequency(ptNode.getProbability());
         writeChildrenPosition(ptNode, codePointToOneByteCodeMap);
-        writeBigrams(ptNode.mBigrams, dict);
+        // Tasta: shortcuts come before bigrams in the v2 format (the reader and computeActualPtNodeArraySize expect
+        // that order); written the other way round, every pair of a word with a shortcut pointed to the wrong place
         writeShortcuts(ptNode.mShortcutTargets, codePointToOneByteCodeMap);
+        writeBigrams(ptNode.mBigrams, dict);
     }
 
     private void writeShortcuts(ArrayList<WeightedString> shortcuts, HashMap<Integer, Integer> codePointToOneByteCodeMap) {

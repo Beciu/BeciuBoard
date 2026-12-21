@@ -92,6 +92,7 @@ fun TextCorrectionScreen(
         if (prefs.getBoolean(Settings.PREF_SUGGEST_PUNCTUATION, Defaults.PREF_SUGGEST_PUNCTUATION))
             Settings.PREF_PUNCTUATION_SUGGESTIONS else null,
         Settings.PREF_SUGGEST_CLIPBOARD_CONTENT,
+        helium314.keyboard.latin.tasta.TastaOtp.PREF_SMS_CODES,
         Settings.PREF_USE_CONTACTS,
         Settings.PREF_USE_APPS,
         if (prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, Defaults.PREF_KEY_USE_PERSONALIZED_DICTS))
@@ -254,6 +255,31 @@ fun createCorrectionSettings(context: Context) = listOf(
         R.string.suggest_clipboard_content, R.string.suggest_clipboard_content_summary
     ) {
         SwitchPreference(it, Defaults.PREF_SUGGEST_CLIPBOARD_CONTENT)
+    },
+    Setting(context, helium314.keyboard.latin.tasta.TastaOtp.PREF_SMS_CODES,
+        R.string.tasta_sms_codes, R.string.tasta_sms_codes_summary
+    ) { setting ->
+        val activity = LocalContext.current.getActivity() ?: return@Setting
+        var granted by remember { mutableStateOf(PermissionsUtil.checkAllPermissionsGranted(activity, Manifest.permission.READ_SMS)) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            granted = it
+            if (granted) activity.prefs().edit { putBoolean(setting.key, true) }
+            else {
+                // a sideloaded app may not even get the dialog (Android 13+ restricted settings): App info -> ⋮ ->
+                // Allow restricted settings, then Permissions -> SMS
+                android.widget.Toast.makeText(activity, R.string.tasta_sms_codes_denied, android.widget.Toast.LENGTH_LONG).show()
+                activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", activity.packageName, null)))
+            }
+        }
+        SwitchPreference(setting, helium314.keyboard.latin.tasta.TastaOtp.DEFAULT_SMS_CODES && granted,
+            allowCheckedChange = {
+                if (it && !granted) {
+                    launcher.launch(Manifest.permission.READ_SMS)
+                    false
+                } else true
+            }
+        )
     },
     Setting(context, Settings.PREF_USE_CONTACTS,
         R.string.use_contacts_dict, R.string.use_contacts_dict_summary

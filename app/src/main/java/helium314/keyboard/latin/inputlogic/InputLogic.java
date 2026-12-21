@@ -487,6 +487,8 @@ public final class InputLogic {
     public InputTransaction onCodeInput(SettingsValues settingsValues, @NonNull Event event,
             CapsMode keyboardCapsMode, LatinIME.UIHandler handler) {
         mJustRevertedACommit = false;
+        // Tasta: a pending pick-up of the word after a backspace must not land in the middle of new typing
+        if (event.getKeyCode() != KeyCode.DELETE) mLatinIME.mHandler.cancelResumeSuggestionsAfterDelete();
 
         if (GestureDataGatheringKt.useBackgroundGathering && mConnection.hasSelection())
             BackgroundGatheringCache.INSTANCE.onEditSelection(mConnection.getSelectedText(0), mConnection.getTextBeforeCursor(40, 0), mConnection.getTextAfterCursor(40, 0));
@@ -1152,11 +1154,34 @@ public final class InputLogic {
         }
         // isComposingWord() may have changed since we stored wasComposing
         if (mWordComposer.isComposingWord()) {
+            final helium314.keyboard.latin.tasta.TastaPrevFix.Committed tastaPrev =
+                    helium314.keyboard.latin.tasta.TastaPrevFix.getLast();
             if (settingsValues.mAutoCorrectEnabled && ! isInlineEmojiSearchAction()) {
                 final String separator = shouldAvoidSendingCode ? LastComposedWord.NOT_A_SEPARATOR
                         : StringUtils.newSingleCodePointString(codePoint);
                 commitCurrentAutoCorrection(settingsValues, separator, handler);
                 inputTransaction.setDidAutoCorrect();
+                // Tasta: now that this word is known, the word before it may need other diacritics or a hyphen
+                // (also when the word ends the sentence or a clause: "all te time." -> "all the time.")
+                if (Constants.CODE_SPACE == codePoint || codePoint == '.' || codePoint == ',' || codePoint == '!' || codePoint == '?') {
+                    final helium314.keyboard.latin.tasta.TastaPrevFix.Fix fix = helium314.keyboard.latin.tasta.TastaPrevFix.fix(
+                            mDictionaryFacilitator, mConnection.getTextBeforeCursor(96, 0), tastaPrev,
+                            helium314.keyboard.latin.tasta.TastaPrevFix.getLast());
+                    if (fix != null) {
+                        mConnection.deleteTextBeforeCursor(fix.deleteCount);
+                        mConnection.commitText(fix.text, 1);
+                    }
+                    // Tasta: the sentence ends here: its last word has no next word, the word before decides
+                    if (codePoint == '.' || codePoint == '!' || codePoint == '?') {
+                        final helium314.keyboard.latin.tasta.TastaPrevFix.Fix endFix = helium314.keyboard.latin.tasta.TastaPrevFix.fixEnd(
+                                mDictionaryFacilitator, mConnection.getTextBeforeCursor(96, 0),
+                                helium314.keyboard.latin.tasta.TastaPrevFix.getLast());
+                        if (endFix != null) {
+                            mConnection.deleteTextBeforeCursor(endFix.deleteCount);
+                            mConnection.commitText(endFix.text, 1);
+                        }
+                    }
+                }
             } else {
                 commitTyped(settingsValues, StringUtils.newSingleCodePointString(codePoint));
             }
@@ -1435,7 +1460,8 @@ public final class InputLogic {
             mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
         } else if (inputTransaction.getSettingsValues().needsToLookupSuggestions()
             && inputTransaction.getSettingsValues().mSpacingAndPunctuations.mCurrentLanguageHasSpacesOrWordIterator) {
-            restartSuggestionsOnWordTouchedByCursor(inputTransaction.getSettingsValues());
+            // Tasta: not right away: with backspace held or tapped fast this raced with the app and doubled words
+            mLatinIME.mHandler.postResumeSuggestionsAfterDelete();
         }
     }
 
@@ -2390,6 +2416,8 @@ public final class InputLogic {
      */
     private void commitChosenWord(SettingsValues settingsValues, String chosenWord,
                                   @Nullable SuggestedWordInfo chosenWordInfo, int commitType, String separatorString) {
+        helium314.keyboard.latin.tasta.TastaPrevFix.record(chosenWord,
+                mWordComposer.isComposingWord() ? mWordComposer.getTypedWord() : "", mSuggestedWords, commitType);
         long startTimeMillis = 0;
         if (DebugFlags.DEBUG_ENABLED) {
             startTimeMillis = SystemClock.elapsedRealtime();

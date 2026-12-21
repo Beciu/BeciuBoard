@@ -129,6 +129,9 @@ public interface DictionaryFacilitator {
     /** Tasta: frequency in the language being typed right now, or [getMainDictFrequency] if it's not a word there */
     default int getFrequencyInTypedLanguage(final String word) { return getMainDictFrequency(word); }
 
+    /** Tasta: word pair probability ([word] after [ngramContext]) in the language being typed, -1 if none */
+    default int getNgramFrequencyInTypedLanguage(final NgramContext ngramContext, final String word) { return -1; }
+
     /** completely removes the word from user history (currently not if event is a backspace event) */
     void unlearnFromUserHistory(String word, @NonNull NgramContext ngramContext, long timeStampInSeconds, UnlearnEvent event);
 
@@ -143,6 +146,18 @@ public interface DictionaryFacilitator {
 
     /** Tasta: unigram frequency (0-255) of the word in the main dictionary of the current language, -1 if unknown */
     default int getMainDictFrequency(final String word) { return -1; }
+
+    /** Tasta: frequency of [word] (as typed, or capitalized) in each language's main dictionary that has it */
+    @NonNull default java.util.Map<String, Integer> getFrequencyByLanguage(final String word) { return java.util.Collections.emptyMap(); }
+
+    /** Tasta: the pair [prev] [word] in the main dictionary of [language] (-1 if it has none) */
+    default int getNgramFrequencyInLanguage(final String language, final String prev, final String word) { return -1; }
+
+    /** Tasta: the words stored as following [prev] in the main dictionary of [language] */
+    default java.util.List<String> getPairTargetsInLanguage(final String language, final String prev) { return java.util.Collections.emptyList(); }
+
+    /** Tasta: the languages of the dictionaries in use */
+    default java.util.List<String> getLanguages() { return java.util.Collections.emptyList(); }
 
     void clearUserHistoryDictionary(final Context context);
 

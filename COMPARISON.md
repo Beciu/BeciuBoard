@@ -1,15 +1,15 @@
-# BeciuQwerty compared with the big keyboards
+# BeciuBoard compared with the big keyboards
 
-What Gboard, Microsoft SwiftKey, Samsung Keyboard, iOS and FUTO Keyboard do, and where BeciuQwerty stands. "HeliBoard" means the feature came with the base keyboard.
+What Gboard, Microsoft SwiftKey, Samsung Keyboard, iOS and FUTO Keyboard do, and where BeciuBoard stands. "HeliBoard" means the feature came with the base keyboard.
 
 ## Autocorrect and suggestions
 
-| Feature | Others | BeciuQwerty |
+| Feature | Others | BeciuBoard |
 |---|---|---|
 | Autocorrect in every text field | Gboard and SwiftKey correct in search boxes and chat fields even when the app does not ask for it | Yes, on by default. Email, web address and password fields are never corrected |
 | Undo a correction | Backspace right after (Gboard, SwiftKey). iOS also lets you tap the word to get yours back | Backspace right after, **or** tap your typed word in the suggestion bar (shown with ↶) |
 | Learn from undos | Gboard learns from them, but you can't see or edit what it learned | One undo keeps your typed word for the rest of the session. After three undos it is never corrected again, and the word it was changed to is still suggested elsewhere. The list is in Settings, where you can see and edit it |
-| Real words left alone | Gboard and SwiftKey can change a real word when they think another one fits better | Never changes a dictionary word into a different word |
+| Real words left alone | Gboard and SwiftKey can change a real word when they think another one fits better | Changes a real word only when the words on both sides clearly point to one a letter away ("I can't fond my keys" → "find"). Names, grammar pairs ("am / a", "se / de") and two common words are never swapped |
 | Romanian diacritics | Gboard adds them | Adds them only when the previous word makes it clear: "familia sa" stays, "ca sa" → "ca să" |
 | Romanian articles (casa / casă) | No special handling known | Left alone unless the previous word decides |
 | Capitals you didn't type | Not described publicly | Never added: "you" stays "you", "cnd" doesn't become "CND" |
@@ -18,11 +18,12 @@ What Gboard, Microsoft SwiftKey, Samsung Keyboard, iOS and FUTO Keyboard do, and
 | Diacritics you typed | Not described publicly | Kept: "câd" → "când", never "cad" |
 | Next-word prediction | All | Yes, from Romanian word pairs (OpenSubtitles) |
 | Emoji suggestions while typing | Gboard, SwiftKey, Samsung | Yes, Romanian and English emoji dictionaries are built in |
+| Verification codes from SMS in the suggestion bar | Gboard (codes from Google Messages through Play services) | Yes. Reads the last 10 minutes of the SMS inbox on the phone (permission asked once); RCS chats are not seen |
 | Learning that leaves the phone | Gboard (federated learning), SwiftKey (account sync) | None. Everything stays on the phone |
 
 ## Typing
 
-| Feature | Others | BeciuQwerty |
+| Feature | Others | BeciuBoard |
 |---|---|---|
 | Glide typing | All | Yes, with an open source decoder (no closed Google library) |
 | Several languages at once | Gboard, SwiftKey (up to 5) | Yes. The Romanian keyboard types English too by default, tuned for switching inside a sentence |
@@ -31,15 +32,15 @@ What Gboard, Microsoft SwiftKey, Samsung Keyboard, iOS and FUTO Keyboard do, and
 
 ## Media
 
-| Feature | Others | BeciuQwerty |
+| Feature | Others | BeciuBoard |
 |---|---|---|
 | GIF search | Gboard (Tenor), SwiftKey (Tenor), Samsung (GIPHY) | KLIPY, GIPHY or Tenor, with your own free key |
 | GIF into apps that don't take images | Gboard copies a link | Sends the link, copies it, or shares it: your choice per setting |
 | Stickers | Gboard, Samsung | Yes, from the GIF provider |
 
-## Not in BeciuQwerty
+## Not in BeciuBoard
 
-- **Voice typing.** Gboard and SwiftKey send audio to their servers; FUTO runs it on the phone. BeciuQwerty can open a voice input app you have installed, but has none of its own.
+- **Voice typing.** Gboard and SwiftKey send audio to their servers; FUTO runs it on the phone. BeciuBoard can open a voice input app you have installed, but has none of its own.
 - **Translate panel.** Gboard and SwiftKey need an online service for it.
 - **AI rewrite or proofread.** Gboard (on Pixel) and Samsung (Galaxy AI) send text to an online model.
 

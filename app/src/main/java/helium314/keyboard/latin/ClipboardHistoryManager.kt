@@ -183,10 +183,13 @@ class ClipboardHistoryManager(
         // but a cache has to consider a few possible changes, so better don't implement without need
         clipboardSuggestionView = null
 
+        if (parent == null) return null
+        // Tasta: a verification code from a text message that just arrived comes first (like Gboard)
+        tastaOtpView(editorInfo, parent)?.let { clipboardSuggestionView = it; return it }
+
         // get the content, or return null
         if (!latinIME.mSettings.current.mSuggestClipboardContent) return null
         if (dontShowCurrentSuggestion) return null
-        if (parent == null) return null
         val clipData = clipboardManager.primaryClip ?: return null
         if (clipData.itemCount == 0) return null
         val clipItem = clipData.getItemAt(0) ?: return null
@@ -252,6 +255,45 @@ class ClipboardHistoryManager(
 
         clipboardSuggestionView = binding.root
         return clipboardSuggestionView
+    }
+
+    /** Tasta: the newest unused one-time code from a text message (TastaOtp), shown like a clipboard suggestion */
+    private fun tastaOtpView(editorInfo: EditorInfo?, parent: ViewGroup): View? {
+        val code = helium314.keyboard.latin.tasta.TastaOtp.latest(latinIME) ?: return null
+        val inputType = editorInfo?.inputType ?: InputType.TYPE_NULL
+        if (InputTypeUtils.isNumberInputType(inputType) && !code.code.all { it.isDigit() }) return null
+        val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
+        val textView = binding.clipboardSuggestionText
+        val icon = KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.PASTE.name.lowercase())
+        icon?.setBounds(0, 0, textView.lineHeight, textView.lineHeight)
+        textView.setCompoundDrawablesRelative(icon, null, null, null)
+        KeyboardTypeface.applyToTextView(textView)
+        textView.text = code.code
+        textView.contentDescription = latinIME.getString(R.string.tasta_sms_code_chip, code.code)
+        textView.setOnClickListener {
+            helium314.keyboard.latin.tasta.TastaOtp.markDone(code)
+            latinIME.onTextInput(code.code)
+            AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+            binding.root.isGone = true
+        }
+        val closeButton = binding.clipboardSuggestionClose
+        closeButton.setImageDrawable(KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.CLOSE_HISTORY.name.lowercase()))
+        closeButton.scaleX = 0.8f
+        closeButton.scaleY = 0.8f
+        closeButton.setOnClickListener {
+            helium314.keyboard.latin.tasta.TastaOtp.markDone(code)
+            if (binding.root.parent != null && !binding.root.isGone) {
+                latinIME.setNeutralSuggestionStrip()
+                latinIME.mHandler.postResumeSuggestions(false)
+            }
+            binding.root.isGone = true
+        }
+        val colors = latinIME.mSettings.current.mColors
+        textView.setTextColor(colors.get(ColorType.KEY_TEXT))
+        icon?.let { colors.setColor(it, ColorType.CLIPBOARD_SUGGESTION_ICON) }
+        colors.setColor(closeButton, ColorType.REMOVE_SUGGESTION_ICON)
+        colors.setBackground(binding.root, ColorType.CLIPBOARD_SUGGESTION_BACKGROUND)
+        return binding.root
     }
 
     private fun removeClipboardSuggestion() {

@@ -54,6 +54,8 @@ fun AboutScreen(
     val items = listOf(
         SettingsWithoutKey.APP,
         SettingsWithoutKey.VERSION,
+        if (helium314.keyboard.latin.tasta.TastaUpdater.supported) helium314.keyboard.latin.tasta.TastaUpdater.PREF_AUTO_UPDATE else null,
+        if (helium314.keyboard.latin.tasta.TastaUpdater.supported) KEY_CHECK_UPDATES else null,
         SettingsWithoutKey.LICENSE,
         SettingsWithoutKey.HIDDEN_FEATURES,
         SettingsWithoutKey.GITHUB_WIKI,
@@ -68,7 +70,20 @@ fun AboutScreen(
     )
 }
 
+private const val KEY_CHECK_UPDATES = "tasta_check_updates"
+
 fun createAboutSettings(context: Context) = listOf(
+    Setting(context, helium314.keyboard.latin.tasta.TastaUpdater.PREF_AUTO_UPDATE, R.string.tasta_update_auto,
+        R.string.tasta_update_auto_summary) {
+        val ctx = LocalContext.current
+        helium314.keyboard.settings.preferences.SwitchPreference(it, helium314.keyboard.latin.tasta.TastaUpdater.DEFAULT_AUTO_UPDATE) {
+            helium314.keyboard.latin.tasta.TastaUpdater.schedule(ctx)
+        }
+    },
+    Setting(context, KEY_CHECK_UPDATES, R.string.tasta_update_check) {
+        val ctx = LocalContext.current
+        Preference(name = it.title, onClick = { helium314.keyboard.latin.tasta.TastaUpdater.checkNow(ctx) })
+    },
     Setting(context, SettingsWithoutKey.APP, R.string.english_ime_name, R.string.app_slogan) {
         Preference(
             name = it.title,

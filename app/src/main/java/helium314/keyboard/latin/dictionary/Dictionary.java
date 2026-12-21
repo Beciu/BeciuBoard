@@ -106,6 +106,11 @@ public abstract class Dictionary {
         return NOT_A_PROBABILITY;
     }
 
+    /** Tasta: probability of [word] after the words in [ngramContext] (a word pair entry), or NOT_A_PROBABILITY */
+    public int getNgramFrequency(final NgramContext ngramContext, final String word) {
+        return NOT_A_PROBABILITY;
+    }
+
     /**
      * Get the maximum frequency of the word.
      * @param word the word to get the maximum frequency of.

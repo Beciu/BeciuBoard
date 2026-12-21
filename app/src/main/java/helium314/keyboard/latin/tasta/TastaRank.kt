@@ -17,7 +17,39 @@ import java.util.Locale
 object TastaRank {
     const val DIACRITIC_DROP_PENALTY = 0.3f
     const val JUNK_VARIANT_FREQUENCY = 60
+
+    /** a typed word this rare (in every language) next to a much more common correction is treated as a typo:
+     *  the dictionaries hold junk like "taht", "fof", "cs" that would block taht -> that */
+    const val WEAK_WORD_FREQUENCY = 80
+    const val WEAK_WORD_MARGIN = 70
+    const val WEAK_WORD_FAR_MARGIN = 120
+
+    /** an unknown typed word within one slip of a single listed word gets that word (see Suggest.tastaNearMiss) */
+    const val NEAR_MISS_MIN_LENGTH = 4
+    const val NEAR_MISS_FREQUENCY = 50
+    const val NEAR_MISS_NAME_FREQUENCY = 100
+    const val NEAR_MISS_RATIO = 1.2f
+    const val NEAR_MISS_NAME_SCORE = 0.1f
+
+    /** emoji suggestions are offered from this many typed letters on */
+    const val EMOJI_MIN_LETTERS = 3
+
+    /** a short word with a letter tapped twice (oo, dee, DDe) is corrected when the word without it is this common
+     *  and the typed word (if it is one) is less common by the margin (too, see, all stay) */
+    const val DOUBLED_MAX_LENGTH = 5
+    const val DOUBLED_MIN_FREQUENCY = 150
+    /** the same for a form with a hyphen or diacritics (MMiam -> Mi-am: mi-am is 145) */
+    const val DOUBLED_VARIANT_MIN_FREQUENCY = 120
+    /** the same for a doubled capital at the start (TTom -> Tom: Tom is 119) */
+    const val DOUBLED_CAPITAL_MIN_FREQUENCY = 100
+    const val DOUBLED_MARGIN = 90 // oo (71) -> o (166)
+
+    /** the typed letters are a word of their own (ceai, sar) only from this frequency up: nam (63), lam (90) are
+     *  dictionary noise, so nam -> n-am, lam -> l-am still get the hyphen bonus */
+    const val HYPHEN_TWIN_FREQUENCY = 100
     const val SHAPE_BONUS = 0.2f
+    /** a left-out hyphen (nam for n-am) costs about as much as a left-out diacritic */
+    const val HYPHEN_BONUS = 1.2f
     /** threshold factor for words capitalized by hand in the middle of a sentence (Tom, Layla) */
     const val NAME_THRESHOLD_FACTOR = 1.33f
     const val CANDIDATES = 5
@@ -70,14 +102,19 @@ object TastaRank {
      * [frequency] is the main dictionary frequency of the word (0..255, -1 if unknown).
      */
     @JvmStatic
-    fun score(typed: String, word: String, normalized: Float, frequency: Int, plainLowercase: Boolean = false): Float {
-        if (TastaText.strip(word) == TastaText.strip(typed) && frequency in 0 until JUNK_VARIANT_FREQUENCY)
+    fun score(typed: String, word: String, normalized: Float, frequency: Int, plainLowercase: Boolean = false,
+              hasUnhyphenatedTwin: Boolean = false): Float {
+        if (TastaText.strip(word).replace("-", "") == TastaText.strip(typed).replace("-", "") && frequency in 0 until JUNK_VARIANT_FREQUENCY)
             return -9f // a rare spelling that only adds diacritics: never a correction target
         if (isAcronym(word) && !isAcronym(typed)) return -9f // only when typed in capitals
         var s = normalized
         if (plainLowercase && addsCapital(typed, word)) s -= CASE_PENALTY
         if (dropsTypedDiacritics(typed, word)) s -= DIACRITIC_DROP_PENALTY
         if (isCollapsedDouble(typed, word) || isTransposition(typed, word)) s += SHAPE_BONUS
+        // the decoder counts a left-out hyphen as a missing letter (nam -> n-am scores like a typo);
+        // it is the same word, like sa -> să. Not when the same letters also make a word without a hyphen
+        // (ati -> ați, not a-ți): then only the words around it can choose the hyphen
+        if (TastaText.addsHyphen(typed, word) && !hasUnhyphenatedTwin) s += HYPHEN_BONUS
         return s
     }
 }

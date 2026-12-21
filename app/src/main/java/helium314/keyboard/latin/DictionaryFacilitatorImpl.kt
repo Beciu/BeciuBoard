@@ -539,7 +539,9 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         proximityInfoHandle: Long, weightOfLangModelVsSpatialModel: FloatArray, dictGroup: DictionaryGroup
     ): List<SuggestedWordInfo> {
         val suggestions = ArrayList<SuggestedWordInfo>()
-        val weightForLocale = dictGroup.getWeightForLocale(dictionaryGroups, composedData.mIsBatchMode)
+        val weightForLocale = if (composedData.mTypedWord.isEmpty() && !composedData.mIsBatchMode)
+                dictGroup.getWeightForLocale(dictionaryGroups, helium314.keyboard.latin.tasta.TastaTune.predictionStep)
+            else dictGroup.getWeightForLocale(dictionaryGroups, composedData.mIsBatchMode)
         for (dictType in DictionaryFacilitator.ALL_DICTIONARY_TYPES) {
             val dictionary = dictGroup.getDict(dictType) ?: continue
             val dictionarySuggestions = dictionary.getSuggestions(composedData, ngramContext, proximityInfoHandle,
@@ -594,6 +596,12 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     override fun getMainDictFrequency(word: String): Int =
         dictionaryGroups.maxOfOrNull { it.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: -1 } ?: -1
 
+    override fun getFrequencyByLanguage(word: String): Map<String, Int> = dictionaryGroups.mapNotNull { group ->
+        val dict = group.getDict(Dictionary.TYPE_MAIN) ?: return@mapNotNull null
+        val f = maxOf(dict.getFrequency(word), dict.getFrequency(word.replaceFirstChar { it.titlecase(group.locale) }))
+        if (f >= 0) group.locale.language to f else null
+    }.toMap()
+
     // todo: move into dictionaryGroup?
     private fun isValidWord(word: String, dictionariesToCheck: Array<String>, dictionaryGroup: DictionaryGroup): Boolean {
         if (word.isEmpty() || dictionaryGroup.isBlacklisted(word)) return false
@@ -627,6 +635,24 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         val freq = maxOf(dict?.getFrequency(word) ?: -1,
             dict?.getFrequency(word.replaceFirstChar { it.titlecase(preferred) }) ?: -1)
         return if (freq >= 0) freq else getMainDictFrequency(word)
+    }
+
+    override fun getNgramFrequencyInLanguage(language: String, prev: String, word: String): Int {
+        val dict = dictionaryGroups.firstOrNull { it.locale.language == language }?.getDict(Dictionary.TYPE_MAIN) ?: return -1
+        return dict.getNgramFrequency(NgramContext(NgramContext.WordInfo(prev)), word)
+    }
+
+    override fun getLanguages(): List<String> = dictionaryGroups.map { it.locale.language }.distinct()
+
+    override fun getPairTargetsInLanguage(language: String, prev: String): List<String> {
+        val dict = dictionaryGroups.firstOrNull { it.locale.language == language }?.getDict(Dictionary.TYPE_MAIN) ?: return emptyList()
+        return dict.getWordProperty(prev, false)?.mNgrams?.map { it.mTargetWord.mWord } ?: emptyList()
+    }
+
+    override fun getNgramFrequencyInTypedLanguage(ngramContext: NgramContext, word: String): Int {
+        val locale = preferredLocale ?: currentLocale
+        val dict = dictionaryGroups.firstOrNull { it.locale == locale }?.getDict(Dictionary.TYPE_MAIN) ?: return -1
+        return dict.getNgramFrequency(ngramContext, word)
     }
 
     override fun localesAndConfidences(): String? {

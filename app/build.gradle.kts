@@ -13,8 +13,8 @@ android {
         applicationId = "ro.tasta.keyboard"
         minSdk = 21
         targetSdk = 37
-        versionCode = 103
-        versionName = "1.0.3"
+        versionCode = 104
+        versionName = "1.0.4"
         ndk {
             abiFilters.clear()
             abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
@@ -64,7 +64,7 @@ android {
             }
             variant.outputs.forEach { output ->
                 if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
-                    output.outputFileName = "BeciuQwerty_${defaultConfig.versionName}-${variant.buildType}.apk"
+                    output.outputFileName = "BeciuBoard_${defaultConfig.versionName}-${variant.buildType}.apk"
                 }
             }
         }

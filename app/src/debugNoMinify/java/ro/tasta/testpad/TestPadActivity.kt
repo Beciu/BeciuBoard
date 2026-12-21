@@ -18,6 +18,13 @@ import androidx.core.view.ViewCompat
 
 /** Debug-only text box that accepts images like a chat app and logs what arrives. */
 class TestPadActivity : Activity() {
+    private var clearReceiver: android.content.BroadcastReceiver? = null
+
+    override fun onDestroy() {
+        clearReceiver?.let { unregisterReceiver(it) }
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val acceptImages = intent.getBooleanExtra("images", true)
@@ -31,6 +38,23 @@ class TestPadActivity : Activity() {
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
             edit.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             edit.maxLines = 6
+            // external tap bench (any keyboard): every change of the text goes to logcat, a broadcast clears the box
+            edit.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    Log.i("TASTA_PAD", "text=" + s.toString().replace("\n", "\\n"))
+                }
+            })
+            clearReceiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context?, i: android.content.Intent?) {
+                    edit.setText("")
+                    Log.i("TASTA_PAD", "cleared")
+                }
+            }
+            val filter = android.content.IntentFilter("ro.tasta.testpad.CLEAR")
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(clearReceiver, filter, RECEIVER_EXPORTED)
+            else registerReceiver(clearReceiver, filter)
             if (intent.getBooleanExtra("plain", false)) {
                 // a field that asks for nothing: one line, no autocorrect flag (like most search boxes)
                 edit.inputType = InputType.TYPE_CLASS_TEXT

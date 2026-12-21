@@ -29,7 +29,11 @@ class TastaTextTest {
         assertTrue(TastaText.isSpellingVariant("sa", "să"))
         assertFalse(TastaText.isSpellingVariant("e", "eu"))
         assertFalse(TastaText.isSpellingVariant("e", "e"))
-        assertFalse(TastaText.isSpellingVariant("sa", "s-a")) // hyphen forms stay blocked for real words
+        assertTrue(TastaText.isSpellingVariant("sa", "s-a")) // hyphen forms: frequency and context decide
+        assertTrue(TastaText.isDiacriticVariant("tiam", "ți-am"))
+        assertTrue(TastaText.addsHyphen("nam", "n-am"))
+        assertFalse(TastaText.addsHyphen("sa", "să"))
+        assertFalse(TastaText.isDiacriticVariant("sau", "s-a"))
     }
 
     @Test
@@ -49,5 +53,19 @@ class TastaTextTest {
         assertFalse(TastaText.differsOnlyInFinalA("si", "și"))
         assertFalse(TastaText.differsOnlyInFinalA("mama", "mamăă")) // different length
         assertFalse(TastaText.differsOnlyInFinalA("tara", "țară")) // more than the last letter
+    }
+
+    @Test fun typedHyphenIsKept() {
+        org.junit.Assert.assertFalse(TastaText.isDiacriticVariant("Te-am", "Team"))
+        org.junit.Assert.assertTrue(TastaText.isDiacriticVariant("ti-am", "ți-am"))
+    }
+
+    @Test fun nearMissDistance() {
+        org.junit.Assert.assertEquals(0, TastaText.nearMissDistance("teleffonul", "telefonul")) // double tap
+        org.junit.Assert.assertEquals(1, TastaText.nearMissDistance("kkonw", "know")) // double tap + swap
+        org.junit.Assert.assertEquals(1, TastaText.nearMissDistance("drunkn", "drunken"))
+        org.junit.Assert.assertEquals(1, TastaText.nearMissDistance("astepe", "aștepte")) // diacritics are free
+        org.junit.Assert.assertEquals(2, TastaText.nearMissDistance("folowe", "followed"))
+        org.junit.Assert.assertEquals(1, TastaText.nearMissDistance("succes", "success"))
     }
 }

@@ -150,8 +150,11 @@ public class LatinIME extends InputMethodService implements
         private static final int MSG_WAIT_FOR_DICTIONARY_LOAD = 8;
         private static final int MSG_DEALLOCATE_MEMORY = 9;
         private static final int MSG_SWITCH_LANGUAGE_AUTOMATICALLY = 10;
+        private static final int MSG_RESUME_SUGGESTIONS_AFTER_DELETE = 11;
         // Update this when adding new messages
-        private static final int MSG_LAST = MSG_SWITCH_LANGUAGE_AUTOMATICALLY;
+        private static final int MSG_LAST = MSG_RESUME_SUGGESTIONS_AFTER_DELETE;
+        /** Tasta: the word at the cursor is picked up again only this long after the last backspace */
+        private static final int RESUME_AFTER_DELETE_MILLIS = 350;
 
         private static final int ARG1_NOT_GESTURE_INPUT = 0;
         private static final int ARG1_DISMISS_GESTURE_FLOATING_PREVIEW_TEXT = 1;
@@ -204,6 +207,7 @@ public class LatinIME extends InputMethodService implements
                     }
                     break;
                 case MSG_RESUME_SUGGESTIONS:
+                case MSG_RESUME_SUGGESTIONS_AFTER_DELETE:
                     latinIme.mInputLogic.restartSuggestionsOnWordTouchedByCursor(latinIme.mSettings.getCurrent());
                     break;
                 case MSG_REOPEN_DICTIONARIES:
@@ -293,6 +297,24 @@ public class LatinIME extends InputMethodService implements
 
         public void cancelResumeSuggestions() {
             removeMessages(MSG_RESUME_SUGGESTIONS);
+            removeMessages(MSG_RESUME_SUGGESTIONS_AFTER_DELETE);
+        }
+
+        /**
+         * Tasta: after a backspace, the word now touching the cursor becomes the composing word again (for
+         * suggestions) only once deleting stops. Doing it after every backspace, as HeliBoard did, races with the
+         * app while backspace is held or tapped fast, and some apps then paste the word a second time
+         * (HeliBoard issues #426, #2702). Any other key cancels it (see InputLogic.onCodeInput).
+         */
+        public void postResumeSuggestionsAfterDelete() {
+            final LatinIME latinIme = getOwnerInstance();
+            if (latinIme == null || !latinIme.mSettings.getCurrent().needsToLookupSuggestions()) return;
+            removeMessages(MSG_RESUME_SUGGESTIONS_AFTER_DELETE);
+            sendMessageDelayed(obtainMessage(MSG_RESUME_SUGGESTIONS_AFTER_DELETE), RESUME_AFTER_DELETE_MILLIS);
+        }
+
+        public void cancelResumeSuggestionsAfterDelete() {
+            removeMessages(MSG_RESUME_SUGGESTIONS_AFTER_DELETE);
         }
 
         public boolean hasPendingUpdateSuggestions() {
@@ -701,12 +723,14 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onStartInputView(final EditorInfo editorInfo, final boolean restarting) {
+        helium314.keyboard.latin.tasta.TastaUpdater.setKeyboardShown(true);
         mHandler.onStartInputView(editorInfo, restarting);
         mStatsUtilsManager.onStartInputView();
     }
 
     @Override
     public void onFinishInputView(final boolean finishingInput) {
+        helium314.keyboard.latin.tasta.TastaUpdater.setKeyboardShown(false);
         StatsUtils.onFinishInputView();
         mHandler.onFinishInputView(finishingInput);
         mStatsUtilsManager.onFinishInputView();
@@ -773,6 +797,18 @@ public class LatinIME extends InputMethodService implements
     void onStartInputViewInternal(EditorInfo editorInfo, boolean restarting) {
         super.onStartInputView(editorInfo, restarting);
         helium314.keyboard.latin.tasta.gif.GifSearch.reset();
+        // Tasta: words starting with what is typed, from the whole dictionary (loaded once in the background)
+        helium314.keyboard.latin.tasta.TastaCompletions.init(this);
+        helium314.keyboard.latin.tasta.TastaCompletions.prepare(mDictionaryFacilitator.getMainLocale());
+        helium314.keyboard.latin.tasta.TastaNextWords.init(this);
+        // Tasta: a verification code arriving by SMS while the keyboard is open shows up in the strip at once
+        helium314.keyboard.latin.tasta.TastaOtp.watch(this, () -> {
+            if (hasSuggestionStripView() && mInputLogic.getComposingLength() == 0) tryShowClipboardSuggestion();
+            return kotlin.Unit.INSTANCE;
+        });
+        helium314.keyboard.latin.tasta.TastaFinalA.init(this);
+        helium314.keyboard.latin.tasta.TastaPairs.init(this);
+        helium314.keyboard.latin.tasta.TastaNextWords.prepare(mDictionaryFacilitator.getMainLocale().getLanguage());
         if (!JniUtils.sHaveGestureLib && Settings.getValues().mGestureInputEnabled)
             helium314.keyboard.latin.tasta.glide.TastaGlide.prepare(this, mDictionaryFacilitator.getMainLocale());
 
@@ -932,6 +968,7 @@ public class LatinIME extends InputMethodService implements
     @Override
     public void onWindowHidden() {
         super.onWindowHidden();
+        helium314.keyboard.latin.tasta.TastaUpdater.setKeyboardShown(false);
         Log.i(TAG, "onWindowHidden");
         closeMainKeyboard();
         clearNavigationBarColor();
@@ -948,6 +985,7 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         super.onFinishInputView(finishingInput);
         helium314.keyboard.latin.tasta.gif.GifSearch.reset();
+        helium314.keyboard.latin.tasta.TastaOtp.stopWatching(this);
         Log.i(TAG, "onFinishInputView");
         cleanupInternalStateForFinishInput();
     }

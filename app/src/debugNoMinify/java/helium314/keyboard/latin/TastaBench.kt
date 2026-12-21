@@ -46,10 +46,14 @@ object TastaBench {
                 swap = intent.getFloatExtra("swap", 0f),
                 dbl = intent.getFloatExtra("dbl", 0f),
                 noDiacritics = intent.getBooleanExtra("nodia", false),
+                noHyphens = intent.getBooleanExtra("nohyph", false),
+                seedEach = intent.getBooleanExtra("seedeach", false),
                 seed = intent.getIntExtra("seed", 1),
                 limit = intent.getIntExtra("limit", Int.MAX_VALUE),
+                skip = intent.getIntExtra("skip", 0),
                 delay = intent.getIntExtra("delay", 4).toLong(),
                 clear = intent.getBooleanExtra("clear", false),
+                prefixes = intent.getBooleanExtra("prefixes", false),
             )
             val lang = intent.getStringExtra("lang")
             // the kept / excluded word lists must not carry over from manual tests
@@ -89,7 +93,7 @@ object TastaBench {
     }
 
     data class Params(val input: File, val output: File, val sigma: Float, val omit: Float, val swap: Float,
-                      val dbl: Float, val noDiacritics: Boolean, val seed: Int, val limit: Int, val delay: Long,
+                      val dbl: Float, val noDiacritics: Boolean, val noHyphens: Boolean, val seedEach: Boolean, val seed: Int, val limit: Int, val skip: Int, val delay: Long, val prefixes: Boolean,
                       val clear: Boolean)
 
     private val tokenRegex = Regex("""[\p{L}]+(?:['\-][\p{L}]+)*|[.,?!]""")
@@ -107,8 +111,8 @@ object TastaBench {
 
     private fun start(p: Params) {
         val ime = latinIME()
-        val sentences = p.input.readLines().filter { it.isNotBlank() }.take(p.limit)
-        val rnd = Random(p.seed.toLong())
+        val sentences = p.input.readLines().filter { it.isNotBlank() }.drop(p.skip).take(p.limit)
+        var rnd = Random(p.seed.toLong())
         val out = p.output.bufferedWriter()
         Log.i(TAG, "start ${sentences.size} sentences from ${p.input}")
         val startTime = System.currentTimeMillis()
@@ -123,6 +127,8 @@ object TastaBench {
                 return
             }
             val sentence = sentences[sentenceIndex]
+            // per-sentence noise: the same sentence gets the same typos in any slice of the file
+            if (p.seedEach) rnd = Random(p.seed * 100003L + p.skip + sentenceIndex)
             val tokens = tokenRegex.findAll(sentence).map { it.value }.toList()
             val record = JSONObject().put("i", sentenceIndex).put("sentence", sentence)
             val typed = JSONArray()
@@ -130,6 +136,7 @@ object TastaBench {
             val predictions = JSONArray() // per word: strip content before its first letter
             val autoCorrect = JSONArray()
             val details = JSONArray()
+            val prefixStrips = JSONArray() // per word: strip after 1, 2, 3 typed letters (with "prefixes")
             val actions = ArrayDeque<() -> Unit>()
 
             for ((ti, token) in tokens.withIndex()) {
@@ -138,13 +145,22 @@ object TastaBench {
                     if (ti != tokens.lastIndex) actions.add { tap(ime, ' ') }
                     continue
                 }
-                val chars = typoChars(if (p.noDiacritics) stripDiacritics(token) else token, rnd, p)
+                val plain = (if (p.noDiacritics) stripDiacritics(token) else token).let { if (p.noHyphens) it.replace("-", "") else it }
+                val chars = typoChars(plain, rnd, p)
                 actions.add {
                     ime.mInputLogic.performUpdateSuggestionStripSync(Settings.getValues(), InputStyle.TYPING)
                     predictions.put(JSONArray(stripWords(ime, 5)))
                 }
                 val typedWord = StringBuilder()
-                for (c in chars) actions.add { typedWord.append(touch(ime, c, rnd, p.sigma)) }
+                val wordPrefixes = JSONArray()
+                if (p.prefixes) prefixStrips.put(wordPrefixes)
+                for (c in chars) actions.add {
+                    typedWord.append(touch(ime, c, rnd, p.sigma))
+                    if (p.prefixes && typedWord.length <= 3 && typedWord.length < chars.size) {
+                        ime.mInputLogic.performUpdateSuggestionStripSync(Settings.getValues(), InputStyle.TYPING)
+                        wordPrefixes.put(JSONArray(stripWords(ime, 18)))
+                    }
+                }
                 actions.add {
                     typed.put(typedWord.toString())
                     ime.mInputLogic.performUpdateSuggestionStripSync(Settings.getValues(), InputStyle.TYPING)
@@ -169,7 +185,7 @@ object TastaBench {
                 val ic = ime.currentInputConnection
                 val before = ic?.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
                 record.put("out", before.substringAfterLast('\n').trimEnd())
-                record.put("typed", typed).put("sugg", suggestions).put("pred", predictions).put("ac", autoCorrect).put("d", details)
+                record.put("typed", typed).put("sugg", suggestions).put("pred", predictions).put("ac", autoCorrect).put("d", details).put("pre", prefixStrips)
                 out.write(record.toString()); out.write("\n")
                 if (p.clear) { ic?.finishComposingText(); ic?.deleteSurroundingText(before.length + 10, 0) }
                 else ime.onEvent(Event.createSoftwareKeypressEvent(Constants.CODE_ENTER, 0, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false))

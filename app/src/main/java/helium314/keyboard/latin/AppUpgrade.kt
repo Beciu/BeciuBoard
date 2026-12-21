@@ -95,6 +95,24 @@ private object AppUpgrade {
                     file.delete()
             }
         }
+        // Tasta: BeciuBoard counts its versions from 100, below HeliBoard's (1000 and up). Without this, every
+        // HeliBoard step below ran again on each BeciuBoard update; one of them set the key gaps to 175%.
+        if (oldVersion < 1000) {
+            if (oldVersion <= 103) {
+                // undo that step: drop the gap values it wrote, so the default Gboard-sized keys apply
+                prefs.edit {
+                    for (index in 0..3) {
+                        val key = createPrefKeyForBooleanSettings(Settings.PREF_KEY_GAP_SCALE_PREFIX, index, 2)
+                        val value = prefs.getFloat(key, 0f)
+                        if (value == 1.75f || value == 1.1f) remove(key)
+                    }
+                }
+            }
+            upgradeToolbarPrefs(prefs)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            prefs.edit { putInt(Settings.PREF_VERSION_CODE, BuildConfig.VERSION_CODE) }
+            return
+        }
         if (oldVersion <= 1000) { // upgrade old custom layouts name
             val oldShiftSymbolsFile = getCustomLayoutFile("custom.shift_symbols", context)
             if (oldShiftSymbolsFile.exists()) {

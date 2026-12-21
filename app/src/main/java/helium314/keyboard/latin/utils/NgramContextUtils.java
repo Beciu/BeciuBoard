@@ -77,7 +77,15 @@ public final class NgramContextUtils {
                 break;
             }
 
-            final String focusedWord = w[focusedWordIndex];
+            String focusedWord = w[focusedWordIndex];
+            // Tasta: a comma (or ; :) after a word keeps the word as context: the word-pair counts were taken from
+            // text with the punctuation left out ("acasă, dar" counts as "acasă dar"), so "word, |" predicts; only the
+            // last word: a word before a comma is not the second word of context ("tot, nu |" is "nu" alone)
+            if (i == 0 && helium314.keyboard.latin.tasta.TastaTune.predictAfterComma && focusedWord.length() > 1) {
+                final char end = focusedWord.charAt(focusedWord.length() - 1);
+                if ((end == ',' || end == ';' || end == ':') && Character.isLetter(focusedWord.charAt(focusedWord.length() - 2)))
+                    focusedWord = focusedWord.substring(0, focusedWord.length() - 1);
+            }
             // If the word is empty, the context is beginning-of-sentence.
             final int length = focusedWord.length();
             if (length <= 0) {

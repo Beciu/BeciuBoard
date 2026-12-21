@@ -53,7 +53,7 @@ object TastaGlide {
     @Volatile private var loadingLocale: Locale? = null
     private var index: KeyboardIndex? = null
 
-    private class WordList(val locale: Locale, val words: Array<String>, val freqs: IntArray, val offensive: BooleanArray)
+    internal class WordList(val locale: Locale, val words: Array<String>, val freqs: IntArray, val offensive: BooleanArray)
 
     /** start loading the word list for [locale] in the background, if needed */
     @JvmStatic
@@ -74,7 +74,12 @@ object TastaGlide {
         }
     }
 
-    private fun loadWords(context: Context, locale: Locale): WordList? {
+    private val loadLock = Any()
+
+    /** the most frequent words of the main dictionary, cached as text (also used by TastaCompletions) */
+    internal fun loadWords(context: Context, locale: Locale): WordList? = synchronized(loadLock) { loadWordsLocked(context, locale) }
+
+    private fun loadWordsLocked(context: Context, locale: Locale): WordList? {
         val dictFile = mainDictFile(context, locale) ?: return null
         val cache = File(context.noBackupFilesDir, "glide_${locale.toLanguageTag()}_${dictFile.length()}_${dictFile.lastModified()}.txt")
         if (cache.isFile) {

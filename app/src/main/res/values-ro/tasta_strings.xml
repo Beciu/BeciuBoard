@@ -81,4 +81,18 @@
     <string name="tasta_gif_fallback_summary">Discord, Element și TeamSpeak primesc mereu linkul</string>
     <string name="tasta_gif_fallback_link">Trimite linkul GIF-ului</string>
     <string name="tasta_gif_fallback_clipboard">Copiază GIF-ul, ca să-l poți lipi</string>
+    <string name="tasta_update_auto">Actualizare automată</string>
+    <string name="tasta_update_auto_summary">Verifică GitHub pe Wi-Fi și instalează versiunile noi cât timp tastatura e închisă</string>
+    <string name="tasta_update_check">Caută actualizări</string>
+    <string name="tasta_update_checking">Caut actualizări…</string>
+    <string name="tasta_update_none">Ai cea mai nouă versiune</string>
+    <string name="tasta_update_installing">Instalez versiunea nouă…</string>
+    <string name="tasta_update_failed">Nu am putut căuta actualizări. Încearcă mai târziu.</string>
+    <string name="tasta_update_channel">Actualizări</string>
+    <string name="tasta_update_ready">Versiune nouă BeciuBoard pregătită</string>
+    <string name="tasta_update_tap">Atinge ca să o instalezi</string>
+    <string name="tasta_sms_codes">Sugerează coduri din SMS-uri</string>
+    <string name="tasta_sms_codes_summary">Când primești un cod de verificare prin SMS, îl vezi în bara de sugestii și îl scrii cu o atingere. Mesajele sunt citite doar pe acest telefon și nu pleacă de pe el</string>
+    <string name="tasta_sms_codes_denied">Android nu a permis. În Informații aplicație, atinge ⋮ → Permite setări restricționate, apoi Permisiuni → SMS → Permite</string>
+    <string name="tasta_sms_code_chip">Scrie codul %s</string>
 </resources>

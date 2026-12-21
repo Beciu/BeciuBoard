@@ -179,7 +179,9 @@ class KeyboardState(private val switchActions: SwitchActions) {
         if (layout is Alphabet) shiftMode = layout.shiftMode
         recapitalizeMode = null
         isInSpaceToAlpha = false
-        if (layout is Alphabet && layout.shiftMode == ShiftMode.AUTOMATIC) {
+        // Tasta: also when coming back from the symbols ("Come on! " then ABC): the letters were unshifted before the
+        // symbols, but the text now wants a capital. A shift pressed by hand (manual, locked) is kept.
+        if (layout is Alphabet && (layout.shiftMode == ShiftMode.AUTOMATIC || layout.shiftMode == ShiftMode.UNSHIFT)) {
             onUpdateShiftState(layout.autoCapsFlags, layout.recapitalizeMode)
         }
     }

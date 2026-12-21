@@ -95,6 +95,7 @@ open class SettingsActivity : ComponentActivity(), SharedPreferences.OnSharedPre
             jobs.add(lifecycleScope.launch(Dispatchers.Default) { KeyboardIconsSet.instance.loadIcons(ctx) }) // otherwise we may crash when displaying toolbar keys
 
         val spellchecker = intent?.getBooleanExtra("spellchecker", false) ?: false
+        helium314.keyboard.latin.tasta.TastaUpdater.askNotificationPermission(this)
 
         val cv = runBlocking { cvDeferred.await() }
         runBlocking { jobs.joinAll() }

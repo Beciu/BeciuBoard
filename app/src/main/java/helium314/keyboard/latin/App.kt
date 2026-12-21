@@ -49,6 +49,7 @@ class App : Application() {
 
         scope.launch { // do some uncritical work in background for faster startup
             SupportedEmojis.load(this@App)
+            runCatching { helium314.keyboard.latin.tasta.TastaUpdater.schedule(this@App) }
             ExpandableDictionaryUtils.initUpToDateDicts(this@App)
             LayoutUtilsCustom.removeMissingLayouts(this@App)
             val packageInfo = packageManager.getPackageInfo(packageName, 0)

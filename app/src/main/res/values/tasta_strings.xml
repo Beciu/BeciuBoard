@@ -80,4 +80,18 @@
     <string name="tasta_gif_fallback_summary">Discord, Element and TeamSpeak always get the link</string>
     <string name="tasta_gif_fallback_link">Send the GIF\'s link</string>
     <string name="tasta_gif_fallback_clipboard">Copy the GIF, so you can paste it</string>
+    <string name="tasta_update_auto">Update automatically</string>
+    <string name="tasta_update_auto_summary">Checks GitHub on Wi-Fi and installs new versions while the keyboard is closed</string>
+    <string name="tasta_update_check">Check for updates</string>
+    <string name="tasta_update_checking">Checking for updates…</string>
+    <string name="tasta_update_none">You have the latest version</string>
+    <string name="tasta_update_installing">Installing the new version…</string>
+    <string name="tasta_update_failed">Could not check for updates. Try again later.</string>
+    <string name="tasta_update_channel">Updates</string>
+    <string name="tasta_update_ready">New BeciuBoard version ready</string>
+    <string name="tasta_update_tap">Tap to install it</string>
+    <string name="tasta_sms_codes">Suggest codes from text messages</string>
+    <string name="tasta_sms_codes_summary">When a verification code arrives by SMS, show it in the suggestion bar so one tap types it. Messages are read only on this phone and never leave it</string>
+    <string name="tasta_sms_codes_denied">Android didn\'t allow it. In App info, tap ⋮ → Allow restricted settings, then Permissions → SMS → Allow</string>
+    <string name="tasta_sms_code_chip">Type code %s</string>
 </resources>
