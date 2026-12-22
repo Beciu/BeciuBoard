@@ -1,0 +1,2 @@
+# Tasta: assets are read byte for byte (tables parse numbers up to the line end): never convert line endings
+app/src/main/assets/** -text
