@@ -596,6 +596,11 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     override fun getMainDictFrequency(word: String): Int =
         dictionaryGroups.maxOfOrNull { it.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: -1 } ?: -1
 
+    override fun getExactFrequencyByLanguage(word: String): Map<String, Int> = dictionaryGroups.mapNotNull { group ->
+        val f = group.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: return@mapNotNull null
+        if (f >= 0) group.locale.language to f else null
+    }.toMap()
+
     override fun getFrequencyByLanguage(word: String): Map<String, Int> = dictionaryGroups.mapNotNull { group ->
         val dict = group.getDict(Dictionary.TYPE_MAIN) ?: return@mapNotNull null
         val f = maxOf(dict.getFrequency(word), dict.getFrequency(word.replaceFirstChar { it.titlecase(group.locale) }))

@@ -150,6 +150,9 @@ public interface DictionaryFacilitator {
     /** Tasta: frequency of [word] (as typed, or capitalized) in each language's main dictionary that has it */
     @NonNull default java.util.Map<String, Integer> getFrequencyByLanguage(final String word) { return java.util.Collections.emptyMap(); }
 
+    /** Tasta: like getFrequencyByLanguage, but only the word as written (no capitalized form: maine is not Maine) */
+    @NonNull default java.util.Map<String, Integer> getExactFrequencyByLanguage(final String word) { return java.util.Collections.emptyMap(); }
+
     /** Tasta: the pair [prev] [word] in the main dictionary of [language] (-1 if it has none) */
     default int getNgramFrequencyInLanguage(final String language, final String prev, final String word) { return -1; }
 

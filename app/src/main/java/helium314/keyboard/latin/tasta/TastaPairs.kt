@@ -42,6 +42,24 @@ object TastaPairs {
         return table.leadingNumber(language, word.lowercase()) ?: 0
     }
 
+    /**
+     * how often [word] would follow [previous] in [language] if the two were unrelated, when that pair would have been
+     * kept in [previous]'s line (above its rarest kept follower); 0 if not open or [previous] has no line
+     */
+    fun expectedPair(language: String, previous: String, word: String): Double {
+        val total = total(language) ?: return 0.0
+        val l = line(language, previous.lowercase()) ?: return 0.0
+        val expected = l.count * ((table.leadingNumber(language, word.lowercase()) ?: 0) / total)
+        val rarest = l.next.lastOrNull()?.second ?: 0
+        return if (expected > rarest) expected else 0.0
+    }
+
+    /** how often [word] followed [previous] in [language] (0 if never or not open) */
+    fun pairCount(language: String, previous: String, word: String): Long {
+        if (!table.isReady(language)) return 0
+        return table.numberAfter(language, previous.lowercase(), word.lowercase()) ?: 0
+    }
+
     /** ln P([word] | [previous]) in [language], the pair count blended with how common the word is; null if not open */
     fun logProbability(language: String, previous: String?, word: String): Double? {
         val total = total(language) ?: return null

@@ -101,8 +101,16 @@ object ExcludedWords {
     @JvmStatic
     fun isKeptAsTyped(word: String): Boolean {
         val k = key(word)
-        return keptThisSession.contains(k) || kept.containsKey(k)
+        return keptThisSession.contains(k) || kept.containsKey(k) || (TastaTune.keepTextingWords && k in TEXTING_WORDS)
     }
+
+    /** common chat abbreviations, English and Romanian: typed on purpose, never "corrected" (pls -> plus, tbh -> both) */
+    private val TEXTING_WORDS = setOf(
+        "pls", "plz", "thx", "thnx", "ty", "tysm", "idk", "idc", "lol", "lmao", "lmfao", "omg", "btw", "brb", "tbh",
+        "imo", "imho", "lmk", "rn", "tho", "ppl", "bc", "cuz", "ur", "np", "nvm", "smh", "fyi", "asap", "irl", "ikr",
+        "wyd", "hbu", "wbu", "ofc", "gg", "gn", "jk", "ily", "ttyl", "afaik",
+        // Romanian: mersi, pentru, de ce, trebuie, ce faci, nimic, bine, salut, pupici, frate
+        "ms", "mrs", "pt", "dc", "tb", "cf", "nmk", "bn", "sal", "pp", "pwp", "frt")
 
     fun all(): Map<String, Entry> = excluded.toSortedMap()
 

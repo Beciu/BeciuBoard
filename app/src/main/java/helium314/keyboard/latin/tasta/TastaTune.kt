@@ -58,6 +58,9 @@ object TastaTune {
     @JvmField var finalAPair = 2f
     @JvmField var finalABos = -1f
     @JvmField var finalARight = 2f
+    /** at the end of a sentence (. ! ?): weight of how much more often each form ends one (pe stradă., la poză.) */
+    @JvmField var finalAEnd = 2f
+    @JvmField var finalAAtEnd = true
     /** how sure (log odds x 100) the model must be to change what is there */
     @JvmField var finalAMargin = 50
     /** the same, to change the previous word once the next one is typed (TastaPrevFix) */
@@ -72,6 +75,55 @@ object TastaTune {
     @JvmField var twoSlipsInflections = true
     /** lead a swap fix needs over a rival that is not a swap (aws -> was over as) */
     @JvmField var twoSlipsSwapMargin = 10
+    /** two-slip ties broken by the previous word: words within this frequency range of the top, a lead of this ln odds */
+    @JvmField var twoSlipsContext = true
+    @JvmField var twoSlipsContextRange = 60
+    @JvmField var twoSlipsContextLead = 1.4
+    /** a swapped-letter correction that never follows the previous word gives way to a one-slip rival that does
+     *  (Te ro -> rog, not or): rival pair count at least Min and Ratio times the swap's, decoder score at least Score of it */
+    @JvmField var swapContext = true
+    @JvmField var swapContextMin = 100
+    @JvmField var swapContextRatio = 5
+    @JvmField var swapContextScore = 0.5f
+    /** the same for any correction that never followed the previous word (pair count 0) */
+    @JvmField var contextRival = true
+    /** old Romanian spellings (cînd, sînt) are never offered when the modern one is at most this much rarer */
+    @JvmField var dropOldSpellings = true
+    @JvmField var oldSpellingMargin = 20
+    /** an unknown word of this many letters or more goes to the decoder's best word when every other candidate scores
+     *  at most Ratio of it and the best scores at least Score (svimba -> schimba) */
+    @JvmField var soleCandidate = true
+    @JvmField var soleCandidateMinLength = 5
+    @JvmField var soleCandidateRatio = 0.3f
+    @JvmField var soleCandidateScore = 50000
+    /** next-word results of the decoder reused for the same last word for this long (la, și: slow to look up) */
+    /** a word only of the other language that the previous word predicts there is not respelled (green tea, not te-a) */
+    @JvmField var ownLanguageTyped = true
+    @JvmField var ownLanguageTypedMin = 2
+    @JvmField var ownLanguagePrevious = true
+    /** common chat abbreviations (pls, tbh, ms, pt) are kept as typed */
+    @JvmField var keepTextingWords = true
+    /** TastaPrevFix: dictionary pairs of a word typed without diacritics that copy its diacritic form's (as putea) */
+    @JvmField var strippedPairs = true
+    @JvmField var strippedPairsMin = 100
+    @JvmField var strippedPairsRatio = 3
+    /** TastaPrevFix: a lowercase typed word belongs to a language only as a lowercase word there (maine, not Maine) */
+    @JvmField var exactTypedLanguages = true
+    /** TastaPrevFix: a hyphen respelling that never precedes a common next word is undone (Sami a, not Să-mi a) */
+    @JvmField var unpairedRespelling = true
+    @JvmField var unpairedExpected = 50
+    /** a rare dictionary word missing from the subtitle tables, one slip from a common one, is corrected (vani -> bani) */
+    @JvmField var rareValid = true
+    @JvmField var rareValidFrequency = 100
+    @JvmField var rareValidCount = 3000
+    /** final a / ă of a common word decided by the next word's pair counts too (aceasta carte -> această carte) */
+    @JvmField var finalAPairs = true
+    @JvmField var finalAPairsCommon = 10000
+    @JvmField var finalAPairsMin = 50
+    @JvmField var finalAPairsCap = 300
+    @JvmField var finalAPairsStrongLeft = 200f
+    @JvmField var predictionWordCache = true
+    @JvmField var predictionWordCacheMs = 600_000L
     /** a capital typed by hand may get diacritics when the dictionary writes the word with a capital (Franța) */
     @JvmField var properNounRespelling = true
     /** a rare dictionary word (olace, f 75) one slip from a far more common one (place): fixed too */
@@ -87,6 +139,9 @@ object TastaTune {
     @JvmField var swapOverNames = true
     /** lowercase letters the decoder only capitalized into a rare name go to a common word a slip away (aare -> are) */
     @JvmField var rareNames = true
+    /** the same for 2-3 letters: the decoder's next lowercase word with at least this frequency (wa -> was) */
+    @JvmField var rareNamesShort = true
+    @JvmField var rareNamesShortFrequency = 120
     /** hyphenated unknown words: each unknown part fixed on its own (gpod-looking -> good-looking) */
     @JvmField var hyphenParts = true
     /** two-slip search in every enabled language (osrrry -> sorry in a Romanian sentence) */
