@@ -13,8 +13,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_USER_DICTIONARY" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- Tasta: verification codes from text messages, read on the phone only (TastaOtp) -->
-    <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- Tasta: READ_SMS (verification codes, TastaOtp) is only in the "-sms" APK: src/sms/AndroidManifest.xml -->
     <!-- Tasta: only used by the GIF and sticker panel, nothing is sent while typing -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Tasta: updates itself from its GitHub releases (TastaUpdater) -->

@@ -99,7 +99,7 @@ object TastaUpdater {
     /** the whole check; [fromUser]: started from settings (installs even if the keyboard was just used) */
     fun run(context: Context, fromUser: Boolean): Result {
         try {
-            val (tag, apkUrl) = latestRelease() ?: return Result.FAILED
+            val (tag, apkUrl) = latestRelease(TastaOtp.declared(context)) ?: return Result.FAILED
             if (!isNewer(tag.removePrefix("v"), BuildConfig.VERSION_NAME)) return Result.UP_TO_DATE
             val apk = File(context.cacheDir, "update.apk")
             download(apkUrl, apk)
@@ -125,18 +125,23 @@ object TastaUpdater {
         return conn
     }
 
-    /** tag and APK link of the latest release */
-    private fun latestRelease(): Pair<String, String>? {
+    /** tag and APK link of the latest release: the "-sms" APK if [sms] (this install asks for READ_SMS), else the other */
+    private fun latestRelease(sms: Boolean): Pair<String, String>? {
         val conn = get(RELEASES)
         try {
             if (conn.responseCode != 200) return null
             val json = JSONObject(conn.inputStream.bufferedReader().readText())
             val assets = json.getJSONArray("assets")
+            var any: String? = null
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
-                if (a.getString("name").endsWith(".apk")) return json.getString("tag_name") to a.getString("browser_download_url")
+                val name = a.getString("name")
+                if (!name.endsWith(".apk")) continue
+                if (name.endsWith("-sms.apk") == sms) return json.getString("tag_name") to a.getString("browser_download_url")
+                if (any == null) any = a.getString("browser_download_url")
             }
-            return null
+            // a release with one APK only
+            return any?.let { json.getString("tag_name") to it }
         } finally {
             conn.disconnect()
         }

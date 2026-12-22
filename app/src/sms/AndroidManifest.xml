@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Tasta: merged into the release build when Gradle gets -PtastaSms (the "-sms" APK).
+    Verification codes from text messages, read on the phone only (TastaOtp). Play Protect blocks apps that ask for
+    READ_SMS when they are installed from a browser, chat app or file manager, so the normal APK goes without it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.READ_SMS" />
+</manifest>

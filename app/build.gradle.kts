@@ -22,6 +22,11 @@ android {
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 
+    // Tasta: -PtastaSms builds the "-sms" APK, the only one that asks for READ_SMS (see src/sms/AndroidManifest.xml)
+    if (providers.gradleProperty("tastaSms").isPresent) {
+        sourceSets.getByName("release").manifest.srcFile("src/sms/AndroidManifest.xml")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

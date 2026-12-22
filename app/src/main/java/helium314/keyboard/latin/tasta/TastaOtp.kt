@@ -37,6 +37,15 @@ object TastaOtp {
     private val SMS_URI: Uri by lazy { Uri.parse("content://sms") }
     private val INBOX_URI: Uri by lazy { Uri.parse("content://sms/inbox") }
 
+    /** whether this APK asks for READ_SMS at all: only the "-sms" build does (Play Protect blocks it in sideloaded apps) */
+    fun declared(context: Context): Boolean = try {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions?.contains(Manifest.permission.READ_SMS) == true
+    } catch (e: Exception) {
+        false
+    }
+
     fun hasPermission(context: Context) =
         context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
@@ -92,7 +101,7 @@ object TastaOtp {
     fun shouldAsk(context: Context): Boolean {
         val prefs = context.prefs()
         if (!prefs.getBoolean(PREF_SMS_CODES, DEFAULT_SMS_CODES) || prefs.getBoolean(PREF_ASKED, false)) return false
-        if (hasPermission(context)) return false
+        if (hasPermission(context) || !declared(context)) return false
         prefs.edit().putBoolean(PREF_ASKED, true).apply()
         return true
     }
