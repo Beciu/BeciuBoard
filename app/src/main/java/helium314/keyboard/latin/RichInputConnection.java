@@ -259,6 +259,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
      * @return true if successful
      */
     private boolean reloadTextCache() {
+        mTastaTextAfter = null;
         mCommittedTextBeforeComposingText.setLength(0);
         // Clearing composing text was not in original AOSP and OpenBoard, but why? should actually
         // be necessary when reloading text. Only when called by setSelection, mComposingText isn't
@@ -327,6 +328,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
      * @param newCursorPosition The new cursor position around the text.
      */
     public void replaceTextAtCursor(String textToReplace, CharSequence textToCommit, int newCursorPosition) {
+        mTastaTextAfter = null;
         if (mComposingText.toString().equals(textToReplace)) {
             commitText(textToReplace, newCursorPosition);
             return;
@@ -701,6 +703,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
     }
 
     public void setComposingRegion(final int start, final int end) {
+        mTastaTextAfter = null;
         if (DEBUG_BATCH_NESTING) checkBatchEdit();
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
         final int moveBy = mExpectedSelStart - start; // determine now, as mExpectedSelStart may change in getTextBeforeCursor
@@ -769,6 +772,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
      * invalid arguments were passed.
      */
     public boolean setSelection(final int start, final int end) {
+        mTastaTextAfter = null;
         if (DEBUG_BATCH_NESTING) checkBatchEdit();
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
         if (DebugFlags.DEBUG_ENABLED)
@@ -893,6 +897,30 @@ public final class RichInputConnection implements PrivateCommandPerformer {
     /**
      * Returns the text surrounding the cursor, without the current selection (if any).
      */
+    // Tasta: the text after the cursor, read once and kept while typing at the cursor (typing does not change it);
+    // dropped on every cursor move, selection or edit away from the cursor
+    @Nullable private CharSequence mTastaTextAfter = null;
+
+    /**
+     * Tasta: like getTextAtCursor, but the text before the cursor comes from the cache and the text after it is read
+     * from the editor only once until the cursor moves. getTextAtCursor asks the editor twice on every call (one
+     * process round trip each, 9 ms typical, 55 ms on slow moments, on the UI thread for every strip update).
+     */
+    @Nullable public TextAtCursor tastaTextAtCursorCached() {
+        mIC = mParent.getCurrentInputConnection();
+        if (!isConnected() || INVALID_CURSOR_POSITION == mExpectedSelStart || mExpectedSelStart != mExpectedSelEnd)
+            return getTextAtCursor();
+        final CharSequence before = getTextBeforeCursor(NUM_CHARS_TO_GET_BEFORE_CURSOR, 0);
+        if (before == null) return null;
+        CharSequence after = mTastaTextAfter;
+        if (after == null) {
+            after = getTextAfterCursor(NUM_CHARS_TO_GET_AFTER_CURSOR, 0);
+            if (after == null) return null;
+            mTastaTextAfter = after;
+        }
+        return new TextAtCursor(before, after);
+    }
+
     @Nullable public TextAtCursor getTextAtCursor() {
         mIC = mParent.getCurrentInputConnection();
         if (!isConnected()) {
@@ -1150,6 +1178,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             // Interestingly, in either case, chances are any action the user takes next will result
             // in a call to onUpdateSelection, which should set things right.
             mExpectedSelStart = mExpectedSelEnd = Constants.NOT_A_CURSOR_POSITION;
+            mTastaTextAfter = null;
         } else {
             final int textLength = textBeforeCursor.length();
             if (textLength < Constants.EDITOR_CONTENTS_CACHE_SIZE

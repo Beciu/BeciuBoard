@@ -544,9 +544,12 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
             else dictGroup.getWeightForLocale(dictionaryGroups, composedData.mIsBatchMode)
         for (dictType in DictionaryFacilitator.ALL_DICTIONARY_TYPES) {
             val dictionary = dictGroup.getDict(dictType) ?: continue
+            val tastaT = helium314.keyboard.latin.tasta.TastaPerf.start()
             val dictionarySuggestions = dictionary.getSuggestions(composedData, ngramContext, proximityInfoHandle,
                 settingsValuesForSuggestion, sessionId, weightForLocale, weightOfLangModelVsSpatialModel
-            ) ?: continue
+            )
+            helium314.keyboard.latin.tasta.TastaPerf.end("dict-$dictType-${dictGroup.locale.language}", tastaT)
+            if (dictionarySuggestions == null) continue
 
             // For some reason "garbage" words are produced when glide typing. For user history
             // and main dictionaries we can filter them out by checking whether the dictionary
@@ -593,19 +596,51 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     }
 
     /** Tasta: with several languages, the frequency in the language where the word is most common */
-    override fun getMainDictFrequency(word: String): Int =
+    // Tasta: the suggestion code asks for the same words' frequencies many times on every key, and each answer is a
+    // native lookup per language. Main dictionaries are read-only, so answers are kept until one of them is replaced.
+    private val frequencyCache = object : LinkedHashMap<String, Any>(1024, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?) = size > 6000
+    }
+    private var frequencyCacheDicts: List<Any?> = emptyList()
+
+    private inline fun <T : Any> cachedFrequency(kind: Char, word: String, compute: () -> T): T {
+        val dicts = dictionaryGroups.map { it.getDict(Dictionary.TYPE_MAIN) }
+        val key = "$kind$word"
+        synchronized(frequencyCache) {
+            if (dicts.size != frequencyCacheDicts.size || dicts.indices.any { dicts[it] !== frequencyCacheDicts[it] }) {
+                frequencyCache.clear()
+                frequencyCacheDicts = dicts
+            }
+            @Suppress("UNCHECKED_CAST")
+            (frequencyCache[key] as T?)?.let { return it }
+        }
+        val value = compute()
+        // a dictionary still loading answers "unknown": do not keep that
+        if (dicts.none { it == null }) synchronized(frequencyCache) {
+            if (dicts.size == frequencyCacheDicts.size && dicts.indices.all { dicts[it] === frequencyCacheDicts[it] })
+                frequencyCache[key] = value
+        }
+        return value
+    }
+
+    override fun getMainDictFrequency(word: String): Int = cachedFrequency('m', word) {
         dictionaryGroups.maxOfOrNull { it.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: -1 } ?: -1
+    }
 
-    override fun getExactFrequencyByLanguage(word: String): Map<String, Int> = dictionaryGroups.mapNotNull { group ->
-        val f = group.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: return@mapNotNull null
-        if (f >= 0) group.locale.language to f else null
-    }.toMap()
+    override fun getExactFrequencyByLanguage(word: String): Map<String, Int> = cachedFrequency('e', word) {
+        dictionaryGroups.mapNotNull { group ->
+            val f = group.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: return@mapNotNull null
+            if (f >= 0) group.locale.language to f else null
+        }.toMap()
+    }
 
-    override fun getFrequencyByLanguage(word: String): Map<String, Int> = dictionaryGroups.mapNotNull { group ->
-        val dict = group.getDict(Dictionary.TYPE_MAIN) ?: return@mapNotNull null
-        val f = maxOf(dict.getFrequency(word), dict.getFrequency(word.replaceFirstChar { it.titlecase(group.locale) }))
-        if (f >= 0) group.locale.language to f else null
-    }.toMap()
+    override fun getFrequencyByLanguage(word: String): Map<String, Int> = cachedFrequency('l', word) {
+        dictionaryGroups.mapNotNull { group ->
+            val dict = group.getDict(Dictionary.TYPE_MAIN) ?: return@mapNotNull null
+            val f = maxOf(dict.getFrequency(word), dict.getFrequency(word.replaceFirstChar { it.titlecase(group.locale) }))
+            if (f >= 0) group.locale.language to f else null
+        }.toMap()
+    }
 
     // todo: move into dictionaryGroup?
     private fun isValidWord(word: String, dictionariesToCheck: Array<String>, dictionaryGroup: DictionaryGroup): Boolean {

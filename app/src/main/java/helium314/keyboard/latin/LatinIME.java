@@ -190,7 +190,7 @@ public class LatinIME extends InputMethodService implements
             switch (msg.what) {
                 case MSG_UPDATE_SUGGESTION_STRIP:
                     cancelUpdateSuggestionStrip();
-                    latinIme.mInputLogic.performUpdateSuggestionStripSync(
+                    latinIme.mInputLogic.tastaUpdateSuggestionStripAsync(
                             latinIme.mSettings.getCurrent(), InputStyle.getEntries().get(msg.arg1));
                     break;
                 case MSG_UPDATE_SHIFT_STATE:
@@ -795,6 +795,12 @@ public class LatinIME extends InputMethodService implements
     }
 
     void onStartInputViewInternal(EditorInfo editorInfo, boolean restarting) {
+        final long tastaT = helium314.keyboard.latin.tasta.TastaPerf.start();
+        onStartInputViewTimed(editorInfo, restarting);
+        helium314.keyboard.latin.tasta.TastaPerf.end("open", tastaT);
+    }
+
+    private void onStartInputViewTimed(EditorInfo editorInfo, boolean restarting) {
         super.onStartInputView(editorInfo, restarting);
         helium314.keyboard.latin.tasta.gif.GifSearch.reset();
         // Tasta: words starting with what is typed, from the whole dictionary (loaded once in the background)
@@ -808,6 +814,7 @@ public class LatinIME extends InputMethodService implements
         });
         helium314.keyboard.latin.tasta.TastaFinalA.init(this);
         helium314.keyboard.latin.tasta.TastaPairs.init(this);
+        helium314.keyboard.latin.tasta.TastaAnagrams.init(this);
         helium314.keyboard.latin.tasta.TastaNextWords.prepare(mDictionaryFacilitator.getMainLocale().getLanguage());
         if (!JniUtils.sHaveGestureLib && Settings.getValues().mGestureInputEnabled)
             helium314.keyboard.latin.tasta.glide.TastaGlide.prepare(this, mDictionaryFacilitator.getMainLocale());
@@ -1285,6 +1292,12 @@ public class LatinIME extends InputMethodService implements
     // This method is public for testability of LatinIME, but also in the future it should
     // completely replace #onCodeInput.
     public void onEvent(@NonNull final Event event) {
+        final long tastaT = helium314.keyboard.latin.tasta.TastaPerf.start();
+        onEventTimed(event);
+        helium314.keyboard.latin.tasta.TastaPerf.end("key", tastaT);
+    }
+
+    private void onEventTimed(@NonNull final Event event) {
         // Tasta: letters go into the GIF search box while it is being typed in
         if (helium314.keyboard.latin.tasta.gif.GifSearch.onEvent(event)) {
             mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState(), getCurrentRecapitalizeState());

@@ -109,6 +109,20 @@ class DictionaryStructureWithBufferPolicy {
     // Method to iterate all words in the dictionary.
     // The returned token has to be used to get the next word. If token is 0, this method newly
     // starts iterating the dictionary.
+    // Tasta: receives every word of a dictionary, see tastaVisitAllWords
+    class TastaWordVisitor {
+     public:
+        virtual ~TastaWordVisitor() {}
+        virtual void visit(const int *const codePoints, const int codePointCount, const int probability,
+                const bool isNotAWord, const bool isPossiblyOffensive) = 0;
+    };
+
+    // Tasta: calls visitor for every word, in the order getNextWordAndNextToken gives them, in one walk of the
+    // trie (getNextWordAndNextToken walks from the root again for every word). False if the format cannot.
+    virtual bool tastaVisitAllWords(TastaWordVisitor *const visitor) const {
+        return false;
+    }
+
     virtual int getNextWordAndNextToken(const int token, int *const outCodePoints,
             int *const outCodePointCount) = 0;
 

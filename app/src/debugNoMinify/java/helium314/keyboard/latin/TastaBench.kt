@@ -54,6 +54,7 @@ object TastaBench {
                 delay = intent.getIntExtra("delay", 4).toLong(),
                 clear = intent.getBooleanExtra("clear", false),
                 prefixes = intent.getBooleanExtra("prefixes", false),
+                natural = intent.getBooleanExtra("natural", false),
             )
             val lang = intent.getStringExtra("lang")
             // the kept / excluded word lists must not carry over from manual tests
@@ -94,7 +95,7 @@ object TastaBench {
 
     data class Params(val input: File, val output: File, val sigma: Float, val omit: Float, val swap: Float,
                       val dbl: Float, val noDiacritics: Boolean, val noHyphens: Boolean, val seedEach: Boolean, val seed: Int, val limit: Int, val skip: Int, val delay: Long, val prefixes: Boolean,
-                      val clear: Boolean)
+                      val clear: Boolean, val natural: Boolean = false)
 
     private val tokenRegex = Regex("""[\p{L}]+(?:['\-][\p{L}]+)*|[.,?!]""")
 
@@ -147,7 +148,7 @@ object TastaBench {
                 }
                 val plain = (if (p.noDiacritics) stripDiacritics(token) else token).let { if (p.noHyphens) it.replace("-", "") else it }
                 val chars = typoChars(plain, rnd, p)
-                actions.add {
+                if (!p.natural) actions.add {
                     ime.mInputLogic.performUpdateSuggestionStripSync(Settings.getValues(), InputStyle.TYPING)
                     predictions.put(JSONArray(stripWords(ime, 5)))
                 }
@@ -161,7 +162,8 @@ object TastaBench {
                         wordPrefixes.put(JSONArray(stripWords(ime, 18)))
                     }
                 }
-                actions.add {
+                if (p.natural) actions.add { typed.put(typedWord.toString()) }
+                else actions.add {
                     typed.put(typedWord.toString())
                     ime.mInputLogic.performUpdateSuggestionStripSync(Settings.getValues(), InputStyle.TYPING)
                     suggestions.put(JSONArray(stripWords(ime, 5)))

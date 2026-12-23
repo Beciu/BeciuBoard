@@ -75,12 +75,25 @@ object TastaCompletions {
         return if (best < 0) null else index.words[best] to index.freqs[best]
     }
 
+    /** recent answers of [complete]: a short prefix matches thousands of words, and the same prefixes come back all the time */
+    private val recent = object : LinkedHashMap<String, List<Pair<String, Int>>>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Pair<String, Int>>>?) = size > 512
+    }
+
     /** up to [limit] (word, frequency) of [language] starting with [prefix] (letters compared without diacritics), most common first */
     @JvmStatic
     fun complete(language: String, prefix: String, limit: Int): List<Pair<String, Int>> {
         val index = indexes[language] ?: return emptyList()
         val key = TastaText.strip(prefix)
         if (key.isEmpty()) return emptyList()
+        val cacheKey = "$language\u0000$limit\u0000$key"
+        synchronized(recent) { recent[cacheKey] }?.let { return it }
+        val result = scan(index, key, limit)
+        synchronized(recent) { recent[cacheKey] = result }
+        return result
+    }
+
+    private fun scan(index: Index, key: String, limit: Int): List<Pair<String, Int>> {
         var lo = 0
         var hi = index.keys.size
         while (lo < hi) {

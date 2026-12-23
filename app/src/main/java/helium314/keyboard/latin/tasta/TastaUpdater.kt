@@ -39,10 +39,13 @@ import java.net.URL
  * - Android 12 and newer install it silently once this app installed itself before (it is then the "installer of
  *   record"). The first time, or on older Android, a notification asks the user to tap to install.
  * - Only release builds update themselves; the request to GitHub carries no personal data.
+ * - Off until the user turns it on: asked once in settings (askAutoUpdate), "Not now" as easy as "Turn on".
+ *   App stores (IzzyOnDroid) require this opt-in, since these updates skip the store's own checks.
  */
 object TastaUpdater {
     const val PREF_AUTO_UPDATE = "tasta_auto_update"
-    const val DEFAULT_AUTO_UPDATE = true
+    const val DEFAULT_AUTO_UPDATE = false
+    private const val PREF_ASKED_AUTO_UPDATE = "tasta_update_asked"
     private const val TAG = "TastaUpdater"
     private const val JOB_ID = 0x7a57a
     private const val PERIOD_MS = 6 * 60 * 60 * 1000L
@@ -78,6 +81,30 @@ object TastaUpdater {
     }
 
     private const val PREF_ASKED_NOTIFICATIONS = "tasta_update_asked_notifications"
+
+    /**
+     * Asks once whether to update automatically (only when the user never set the switch), then asks for permissions.
+     * [keyboardReady]: false while the setup wizard is still needed; the question waits for a later visit.
+     */
+    fun askAutoUpdate(activity: android.app.Activity, keyboardReady: Boolean) {
+        val prefs = activity.prefs()
+        if (!supported || !keyboardReady || prefs.contains(PREF_AUTO_UPDATE) || prefs.getBoolean(PREF_ASKED_AUTO_UPDATE, false)) {
+            askNotificationPermission(activity)
+            return
+        }
+        prefs.edit().putBoolean(PREF_ASKED_AUTO_UPDATE, true).apply()
+        android.app.AlertDialog.Builder(activity)
+            .setTitle(R.string.tasta_update_ask_title)
+            .setMessage(R.string.tasta_update_ask_message)
+            .setNegativeButton(R.string.tasta_update_ask_no) { _, _ -> prefs.edit().putBoolean(PREF_AUTO_UPDATE, false).apply() }
+            .setPositiveButton(R.string.tasta_update_ask_yes) { _, _ ->
+                prefs.edit().putBoolean(PREF_AUTO_UPDATE, true).apply()
+                schedule(activity)
+            }
+            // back or a tap outside counts as "Not now": the switch stays off and the question is not repeated
+            .setOnDismissListener { askNotificationPermission(activity) }
+            .show()
+    }
 
     /** Android 13+: the "tap to install" notification needs permission; asked once, when settings are opened */
     fun askNotificationPermission(activity: android.app.Activity) {

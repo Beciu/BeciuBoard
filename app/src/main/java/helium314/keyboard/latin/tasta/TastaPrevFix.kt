@@ -2,10 +2,13 @@
 package helium314.keyboard.latin.tasta
 
 import helium314.keyboard.latin.DictionaryFacilitator
+import helium314.keyboard.latin.dictionary.Dictionary
 import helium314.keyboard.latin.LastComposedWord
 import helium314.keyboard.latin.NgramContext
 import helium314.keyboard.latin.suggestions.SuggestedWords
 import helium314.keyboard.latin.suggestions.SuggestedWordInfo
+import helium314.keyboard.latin.suggestions.Suggest
+import kotlin.math.ln
 
 /**
  * Tasta: fixes the previous word once the next one is typed, like Gboard.
@@ -30,7 +33,11 @@ object TastaPrevFix {
         @JvmField val slips: List<String> = emptyList(),
         /** the keyboard decided this word (not a suggestion the user picked, not a word they keep as typed) */
         @JvmField val decided: Boolean = false,
+        /** the keyboard corrected what was typed: the words of the main dictionaries on offer, with the decoder's scores */
+        @JvmField val alternatives: List<Alternative> = emptyList(),
     )
+
+    class Alternative(@JvmField val word: String, @JvmField val score: Int, @JvmField val language: String?)
 
     /** the last word committed, with the other spellings that were on offer for what was typed */
     @JvmStatic var last: Committed? = null
@@ -64,7 +71,16 @@ object TastaPrevFix {
                 slips.add(w)
             }
         }
-        last = Committed(word, typed, variants.toList(), fixable && variants.isNotEmpty(), respelled, slips.toList(), fixable)
+        val alternatives = ArrayList<Alternative>()
+        if (TastaTune.prevNearMiss && commitType == LastComposedWord.COMMIT_TYPE_DECIDED_WORD && suggestions != null
+                && typed.isNotEmpty() && !typed.equals(word, ignoreCase = true)) {
+            for (i in 0 until suggestions.size) {
+                val info = suggestions.getInfo(i)
+                if (info.isEmoji || info.sourceDict.mDictType != Dictionary.TYPE_MAIN || !info.word.all { it.isLetter() }) continue
+                alternatives.add(Alternative(info.word, info.score, info.sourceDict.mLocale?.language))
+            }
+        }
+        last = Committed(word, typed, variants.toList(), fixable && variants.isNotEmpty(), respelled, slips.toList(), fixable, alternatives)
     }
 
     /** spellings no Romanian word has, kept in the dictionary from subtitles: â first or last (sâ), î- (î-mi) */
@@ -144,6 +160,10 @@ object TastaPrevFix {
             val sc = TastaText.strip(c)
             val st = TastaText.strip(typed)
             if (sc.length == st.length + 1 && sc.substring(1) == st || st.length == sc.length + 1 && st.substring(1) == sc) continue
+            // nor a typed final vowel dropped (spalata: spălată, not spălat; riscanti: riscanți, not riscant): gender and
+            // number endings are grammar too; a doubled last letter (saa, dee) is still a slip
+            if (TastaTune.realWordKeepsFinalVowel && st.length == sc.length + 1 && st.startsWith(sc) && st.last() in "aeiou"
+                    && st[st.length - 2] != st.last()) continue
             if (leftLanguage != null && TastaPairs.mainLanguage(languages, c) != leftLanguage) continue
             if (typedFitsLeft && TastaPairs.mainLanguage(languages, c.lowercase()) != leftMain) continue
             // two very common words (am / a, se / de) differ in grammar, which word pairs can't judge (Am fost / A fost),
@@ -199,6 +219,127 @@ object TastaPrevFix {
     /** subtitle count above which two words are both too common to swap one for the other (am / a) */
     private const val COMMON_WORD_COUNT = 50_000L
 
+    /** the short Romanian words written alike without diacritics and hyphens, by what is typed */
+    private val SHORT_FORMS: Map<String, List<String>> = listOf(
+        listOf("sa", "să", "s-a"), listOf("ma", "mă", "m-a"), listOf("si", "și", "și-a"), listOf("ca", "că"),
+        listOf("va", "vă", "v-a"), listOf("la", "l-a"), listOf("ia", "i-a"), listOf("ti", "ți"), listOf("mia", "mi-a"),
+        listOf("tia", "ți-a"), listOf("nea", "ne-a"), listOf("lea", "le-a"), listOf("tea", "te-a")
+    ).flatMap { group -> group.map { bare(it) to group } }.toMap()
+
+    private fun bare(word: String) = TastaText.strip(word).replace("-", "")
+
+    /**
+     * a short Romanian word that the next word decides (secretara sa tasteze -> să, Nu mă sunat -> m-a, Și luat ->
+     * Și-a): with the word before it and the next one, the subtitle word pairs make another form of the same letters
+     * [TastaTune.prevShortRatio] times likelier. Only towards a form with diacritics or a hyphen: subtitles hold much
+     * text written without them (sa ploua), so pairs of bare forms are no evidence against them.
+     */
+    private fun shortWord(dictionaries: DictionaryFacilitator, head: String, prev: Committed, current: Committed): String? {
+        if (!TastaTune.prevShortWords || Suggest.typesDiacritics() || RO !in dictionaries.languages) return null
+        val now = prev.word.lowercase()
+        val forms = SHORT_FORMS[bare(now)] ?: return null
+        if (now !in forms || prev.word.length > 1 && prev.word.all { it.isUpperCase() || it == '-' }) return null
+        val next = current.word.lowercase()
+        if (!current.word.all { it.isLetter() }) return null
+        TastaPairs.prepare(RO)
+        if (!TastaPairs.isReady(RO)) return null
+        val left = head.trimEnd().takeIf { it.isNotEmpty() && it.last().isLetter() }
+            ?.split(' ', '\n', '\t')?.last()?.trim('"', '(', '\'')?.takeIf { it.isNotEmpty() }
+        fun score(form: String): Double? {
+            val first = TastaPairs.logProbability(RO, left, form) ?: return null
+            val second = TastaPairs.logProbability(RO, form, next) ?: return null
+            return first + second
+        }
+        val nowScore = score(now) ?: return null
+        var best: String? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (form in forms) {
+            val s = score(form) ?: return null
+            if (s > bestScore) { best = form; bestScore = s }
+        }
+        if (best == null || best == now || bare(best) == best) return null
+        if (TastaPairs.pairCount(RO, best, next) < TastaTune.prevShortMinPair) return null
+        if (bestScore - nowScore < ln(TastaTune.prevShortRatio.toDouble())) return null
+        return if (prev.word.first().isUpperCase()) best.replaceFirstChar { it.uppercaseChar() } else best
+    }
+
+    /**
+     * an unknown typed word corrected to the only word one slip away (mowr -> mower), while the decoder scored a word
+     * two slips away higher (more): when the word before and the next one make that word far likelier
+     * ([TastaTune.prevNearMissMargin] in ln), it was meant (be mower careful -> be more careful).
+     */
+    private fun nearMissNext(dictionaries: DictionaryFacilitator, head: String, prev: Committed, current: Committed): String? {
+        if (!TastaTune.prevNearMiss || prev.alternatives.isEmpty()) return null
+        val typed = prev.typed.lowercase()
+        val now = prev.word
+        if ('-' in now || osa(typed, now.lowercase()) != 1 || dictionaries.getMainDictFrequency(typed) >= 0) return null
+        // the same letters in another order (siht -> shit): the letters speak for the correction, not the context
+        if (typed.toCharArray().sorted() == now.lowercase().toCharArray().sorted()) return null
+        if (!current.word.all { it.isLetter() }) return null
+        val nowAlternative = prev.alternatives.firstOrNull { it.word == now } ?: return null
+        val next = current.word.lowercase()
+        val left = head.trimEnd().takeIf { it.isNotEmpty() && it.last().isLetter() }
+            ?.split(' ', '\n', '\t')?.last()?.trim('"', '(', '\'')?.takeIf { it.isNotEmpty() }
+        fun score(word: String, language: String?): Double? {
+            if (language == null) return null
+            TastaPairs.prepare(language)
+            if (!TastaPairs.isReady(language)) return null
+            val first = TastaPairs.logProbability(language, left, word) ?: return null
+            val second = TastaPairs.logProbability(language, word, next) ?: return null
+            return first + second
+        }
+        val nowScore = score(now, nowAlternative.language) ?: return null
+        var best: String? = null
+        var bestScore = nowScore + TastaTune.prevNearMissMargin
+        for (a in prev.alternatives) {
+            val w = a.word
+            if (w.equals(now, ignoreCase = true) || w.equals(typed, ignoreCase = true)) continue
+            if (w.first().isUpperCase() && prev.typed.first().isLowerCase()) continue
+            if (a.score < nowAlternative.score * TastaTune.prevNearMissRatio || osa(typed, w.lowercase()) > 2) continue
+            val s = score(w, a.language) ?: continue
+            if (s >= bestScore) { best = w; bestScore = s }
+        }
+        best ?: return null
+        return if (now.first().isUpperCase() && best.first().isLowerCase()) best.replaceFirstChar { it.uppercaseChar() } else best
+    }
+
+    /** edit distance with swapped neighbours as one edit (optimal string alignment) */
+    private fun osa(a: String, b: String): Int {
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i
+        for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) {
+            var v = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) v = minOf(v, d[i - 2][j - 2] + 1)
+            d[i][j] = v
+        }
+        return d[a.length][b.length]
+    }
+
+    /**
+     * a word typed ending in an apostrophe (don') whose form with t (don't) the English pairs put before the next word
+     * [TastaTune.contractionRatio] times more often than any other language's pairs put the word as typed there.
+     */
+    private fun contraction(prev: Committed, current: Committed): String? {
+        if (!TastaTune.contractionNext || !prev.decided || prev.word != prev.typed) return null
+        val typed = prev.typed
+        if (typed.length < 3 || (typed.last() != '\'' && typed.last() != '\u2019') || !typed.dropLast(1).all { it.isLetter() }) return null
+        val next = current.word.lowercase()
+        if (!next.all { it.isLetter() || it == '\'' }) return null
+        TastaPairs.prepare(EN); TastaPairs.prepare(RO)
+        if (!TastaPairs.isReady(EN)) return null
+        val withT = typed.dropLast(1).lowercase() + "'t"
+        val english = TastaPairs.pairCount(EN, withT, next)
+        if (english < TastaTune.contractionMinPair) return null
+        val asTyped = maxOf(TastaPairs.pairCount(EN, typed.lowercase(), next),
+            if (TastaPairs.isReady(RO)) TastaPairs.pairCount(RO, typed.lowercase(), next) else 0L)
+        if (english < asTyped * TastaTune.contractionRatio) return null
+        return if (typed.first().isUpperCase()) withT.replaceFirstChar { it.uppercaseChar() } else withT
+    }
+
+    private const val EN = "en"
+    private const val RO = "ro"
+
     /**
      * the previous word with its final a / ă changed, if the words around it say so clearly; null to leave it.
      * [current] null: [prev] ends the sentence.
@@ -247,7 +388,7 @@ object TastaPrevFix {
 
         // a respelling that was a slip for another word (trying ti do: ți -> to; she saud that: s-aud -> said)
         if (prev.respelled) realWord(dictionaries, head, prev, current.word)?.let { replacement ->
-            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
             return Fix(tail.length, replacement + " " + current.word)
         }
         // the other way: a respelling into one language (Sami -> Să-mi, No -> N-o, in -> în) followed by a word that
@@ -268,7 +409,7 @@ object TastaPrevFix {
                     // a word only missing its diacritics stays fixed (Am facut screenshot -> Am făcut screenshot)
                     && (other.key in typedLanguages || typedLanguages.isEmpty() && '-' in prev.word && '-' !in prev.typed)
                     && pair(prev.word, next) < 0) {
-                last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+                last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
                 return Fix(tail.length, prev.typed + " " + current.word)
             }
         }
@@ -281,7 +422,7 @@ object TastaPrevFix {
             if (languages.isNotEmpty() && languages.all { TastaPairs.isReady(it) }
                     && languages.all { TastaPairs.pairCount(it, prev.word, next) == 0L }
                     && languages.maxOf { TastaPairs.expectedPair(it, prev.word, next) } >= TastaTune.unpairedExpected) {
-                last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+                last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
                 return Fix(tail.length, prev.typed + " " + current.word)
             }
         }
@@ -311,7 +452,7 @@ object TastaPrevFix {
                     }
                     if (best != null) {
                         val replacement = if (prev.typed.first().isUpperCase()) best.replaceFirstChar { it.uppercaseChar() } else best
-                        last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+                        last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
                         return Fix(tail.length, replacement + " " + current.word)
                     }
                 }
@@ -319,12 +460,27 @@ object TastaPrevFix {
         }
         // a real word that was a slip for another one (I can't fond my -> find, have bene reading -> been): see realWord
         realWord(dictionaries, head, prev, current.word)?.let { replacement ->
-            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
             return Fix(tail.length, replacement + " " + current.word)
         }
         // a final a / ă: the next word tells them apart (fața ta, mașina mea; o clipă după): see TastaFinalA
         finalA(dictionaries, head, prev, current)?.let { replacement ->
-            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
+            return Fix(tail.length, replacement + " " + current.word)
+        }
+        // an English contraction missing its t (They don' want -> don't): don' is Romanian too (don' profesor)
+        contraction(prev, current)?.let { replacement ->
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
+            return Fix(tail.length, replacement + " " + current.word)
+        }
+        // a correction one slip away that the words around show was another, better scored one (be mower careful -> more)
+        nearMissNext(dictionaries, head, prev, current)?.let { replacement ->
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
+            return Fix(tail.length, replacement + " " + current.word)
+        }
+        // a short word the next word decides: sa / să / s-a, ma / mă / m-a, si / și / și-a... see shortWord
+        shortWord(dictionaries, head, prev, current)?.let { replacement ->
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
             return Fix(tail.length, replacement + " " + current.word)
         }
         if (!prev.fixable) return null
@@ -355,7 +511,7 @@ object TastaPrevFix {
         val replacement = if (prev.word.firstOrNull()?.isUpperCase() == true)
             best.replaceFirstChar { it.uppercaseChar() } else best
         if (replacement == prev.word) return null
-        last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided)
+        last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
         return Fix(tail.length, replacement + " " + current.word)
     }
 }

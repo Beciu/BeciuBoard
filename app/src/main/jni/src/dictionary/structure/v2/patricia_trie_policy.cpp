@@ -481,6 +481,43 @@ const WordProperty PatriciaTriePolicy::getWordProperty(
     return WordProperty(wordCodePoints.toVector(), unigramProperty, ngrams);
 }
 
+bool PatriciaTriePolicy::tastaVisitAllWords(TastaWordVisitor *const visitor) const {
+    int codePoints[MAX_WORD_LENGTH];
+    return tastaVisitPtNodeArray(getRootPosition(), codePoints, 0 /* depth */, 0 /* level */, visitor);
+}
+
+// Children first, then the node, then its next sibling: the order of
+// DynamicPtReadingHelper::traverseAllPtNodesInPostorderDepthFirstManner, which getNextWordAndNextToken uses.
+bool PatriciaTriePolicy::tastaVisitPtNodeArray(const int ptNodeArrayPos, int *const codePoints,
+        const int depth, const int level, TastaWordVisitor *const visitor) const {
+    if (level > MAX_WORD_LENGTH) return false;
+    int nodeCount = 0;
+    int pos = NOT_A_DICT_POS;
+    if (!mPtNodeArrayReader.readPtNodeArrayInfoAndReturnIfValid(ptNodeArrayPos, &nodeCount, &pos)) {
+        return false;
+    }
+    for (int i = 0; i < nodeCount; ++i) {
+        const PtNodeParams ptNodeParams(mPtNodeReader.fetchPtNodeParamsInBufferFromPtNodePos(pos));
+        if (!ptNodeParams.isValid()) return false;
+        const int count = ptNodeParams.getCodePointCount();
+        if (depth + count > MAX_WORD_LENGTH) return false;
+        const int *const nodeCodePoints = ptNodeParams.getCodePoints();
+        for (int j = 0; j < count; ++j) {
+            codePoints[depth + j] = nodeCodePoints[j];
+        }
+        if (ptNodeParams.hasChildren() && !tastaVisitPtNodeArray(ptNodeParams.getChildrenPos(),
+                codePoints, depth + count, level + 1, visitor)) {
+            return false;
+        }
+        if (ptNodeParams.isTerminal() && !ptNodeParams.isDeleted()) {
+            visitor->visit(codePoints, depth + count, ptNodeParams.getProbability(),
+                    ptNodeParams.isNotAWord(), ptNodeParams.isPossiblyOffensive());
+        }
+        pos = ptNodeParams.getSiblingNodePos();
+    }
+    return true;
+}
+
 int PatriciaTriePolicy::getNextWordAndNextToken(const int token, int *const outCodePoints,
         int *const outCodePointCount) {
     *outCodePointCount = 0;

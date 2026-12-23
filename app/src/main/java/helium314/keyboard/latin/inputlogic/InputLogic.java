@@ -1738,6 +1738,131 @@ public final class InputLogic {
     }
 
     public void performUpdateSuggestionStripSync(SettingsValues settingsValues, InputStyle inputStyle) {
+        performUpdateSuggestionStripSync(settingsValues, inputStyle, Constants.GET_SUGGESTED_WORDS_TIMEOUT);
+    }
+
+    // Tasta: true when the last strip update gave up waiting: the suggestions (and the autocorrection) on screen are
+    // from an earlier letter, so a commit must ask again instead of using them
+    private boolean mTastaSuggestionsStale = false;
+
+    // Tasta: strip updates while typing run in the background (tastaUpdateSuggestionStripAsync), so a key never waits
+    // for the suggestions. Each request gets a number; only the newest one may reach the screen.
+    private final java.util.concurrent.atomic.AtomicInteger mTastaStripSeq = new java.util.concurrent.atomic.AtomicInteger();
+    private static final android.os.Handler TASTA_MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** the newest background request: a commit waits for it instead of starting over */
+    private volatile TastaStripRequest mTastaInFlight = null;
+
+    private static final class TastaStripRequest {
+        final int seq;
+        final String typed;
+        final AsyncResultHolder<SuggestedWords> holder = new AsyncResultHolder<>("TastaStrip");
+        final long started = helium314.keyboard.latin.tasta.TastaPerf.start();
+        TastaStripRequest(int seq, String typed) { this.seq = seq; this.typed = typed; }
+    }
+
+    /**
+     * Tasta: like performUpdateSuggestionStripSync, but the UI thread does not wait. Everything the suggestion code
+     * reads from the editor is taken now (on the UI thread); the result is shown only if no newer request was made
+     * and the word is still the same. Commits still wait for it (commitCurrentAutoCorrection).
+     */
+    public void tastaUpdateSuggestionStripAsync(SettingsValues settingsValues, InputStyle inputStyle) {
+        final Keyboard keyboard = KeyboardSwitcher.getInstance().getKeyboard();
+        if (!helium314.keyboard.latin.tasta.TastaTune.asyncStrip || keyboard == null || inputStyle != InputStyle.TYPING
+                || !settingsValues.needsToLookupSuggestions() || mWordComposer.isBatchMode()
+                || (!mWordComposer.isComposingWord() && !settingsValues.mBigramPredictionEnabled)
+                || isInlineEmojiSearchAction()) {
+            performUpdateSuggestionStripSync(settingsValues, inputStyle);
+            return;
+        }
+        final long tastaStart = helium314.keyboard.latin.tasta.TastaPerf.start();
+        final int seq = mTastaStripSeq.incrementAndGet();
+        mTastaSuggestionsStale = true;
+        long tastaLap = helium314.keyboard.latin.tasta.TastaPerf.start();
+        // only the "extended word" of a word being typed needs it; the cached copy unless the cursor is inside the word
+        final TextAtCursor textAtCursor = !mWordComposer.isComposingWord() ? null
+                : mWordComposer.isResumed() || mWordComposer.isCursorFrontOrMiddleOfComposingWord() || !helium314.keyboard.latin.tasta.TastaTune.cachedTextAtCursor
+                ? mConnection.getTextAtCursor() : mConnection.tastaTextAtCursorCached();
+        tastaLap = helium314.keyboard.latin.tasta.TastaPerf.lap("sp-text", tastaLap);
+        final String typedWordString = mWordComposer.getTypedWord();
+        mWordComposer.adviseCapitalizedModeBeforeFetchingSuggestions(
+                getActualCapsMode(settingsValues, KeyboardSwitcher.getInstance().getKeyboardCapsMode()));
+        tastaLap = helium314.keyboard.latin.tasta.TastaPerf.lap("sp-caps", tastaLap);
+        final WordComposer snapshot = mWordComposer.tastaSnapshot();
+        tastaLap = helium314.keyboard.latin.tasta.TastaPerf.lap("sp-copy", tastaLap);
+        final NgramContext ngramContext = getNgramContextFromNthPreviousWordForSuggestion(
+                settingsValues.mSpacingAndPunctuations, mWordComposer.isComposingWord() ? 2 : 1);
+        helium314.keyboard.latin.tasta.TastaPerf.end("sp-ngram", tastaLap);
+        final TastaStripRequest request = new TastaStripRequest(seq, typedWordString);
+        mTastaInFlight = request;
+        helium314.keyboard.latin.tasta.TastaPerf.end("strip-post", tastaStart);
+        mInputLogicHandler.getSuggestedWords(() -> {
+            if (seq != mTastaStripSeq.get()) { // a newer key already asked
+                request.holder.set(null);
+                return;
+            }
+            SuggestedWords suggestedWords;
+            try {
+                suggestedWords = mSuggest.getSuggestedWords(snapshot, textAtCursor, ngramContext, keyboard,
+                        settingsValues.mSettingsValuesForSuggestion, settingsValues.mAutoCorrectEnabled, inputStyle,
+                        SuggestedWords.NOT_A_SEQUENCE_NUMBER);
+            } catch (Exception e) {
+                Log.e(TAG, "Error fetching suggested words", e);
+                suggestedWords = null;
+            }
+            request.holder.set(suggestedWords);
+            if (suggestedWords != null) {
+                final SuggestedWords result = suggestedWords;
+                TASTA_MAIN.post(() -> tastaApplyStrip(request, result, settingsValues));
+            }
+        });
+    }
+
+    /** Tasta: show a background result on the UI thread, if it still belongs to what is on screen */
+    private boolean tastaApplyStrip(TastaStripRequest request, SuggestedWords result, SettingsValues settingsValues) {
+        if (request.seq != mTastaStripSeq.get() || !request.typed.equals(mWordComposer.getTypedWord())) return false;
+        mTastaStripSeq.incrementAndGet(); // shown once: a second apply of the same request does nothing
+        mTastaInFlight = null;
+        helium314.keyboard.latin.tasta.TastaPerf.end("strip-latency", request.started);
+        final SuggestedWords suggestedWords = withUndoChip(result, settingsValues);
+        final SuggestedWords toShow;
+        if (suggestedWords.size() > 1 || request.typed.length() <= 1) {
+            toShow = suggestedWords;
+        } else {
+            final SuggestedWordInfo typedWordInfo = new SuggestedWordInfo(
+                request.typed, "", SuggestedWordInfo.MAX_SCORE, SuggestedWordInfo.KIND_TYPED,
+                Dictionary.DICTIONARY_USER_TYPED, SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE, null);
+            toShow = retrieveOlderSuggestions(typedWordInfo, mSuggestedWords);
+        }
+        mTastaSuggestionsStale = false;
+        showStripSuggestions(toShow, settingsValues);
+        return true;
+    }
+
+    /** Tasta: before a commit, wait for the background request of the current word instead of asking again */
+    private void tastaAwaitInFlight(SettingsValues settingsValues) {
+        final TastaStripRequest request = mTastaInFlight;
+        if (request == null || request.seq != mTastaStripSeq.get() || !request.typed.equals(mWordComposer.getTypedWord())) return;
+        final long tastaWait = helium314.keyboard.latin.tasta.TastaPerf.start();
+        final SuggestedWords result = request.holder.get(null, Constants.COMMIT_SUGGESTED_WORDS_TIMEOUT);
+        helium314.keyboard.latin.tasta.TastaPerf.end("commit-wait", tastaWait);
+        if (result != null) tastaApplyStrip(request, result, settingsValues);
+    }
+
+    private void showStripSuggestions(SuggestedWords suggestedWords, SettingsValues settingsValues) {
+        // Prefer clipboard suggestions (if available and setting is enabled) over beginning of sentence predictions.
+        if (!(suggestedWords.getInputStyle() == InputStyle.BEGINNING_OF_SENTENCE_PREDICTION
+                && mLatinIME.tryShowClipboardSuggestion())) {
+            mSuggestionStripViewAccessor.setSuggestions(suggestedWords);
+        }
+        if (!suggestedWords.isEmpty() && settingsValues.mSuggestionsEnabled && isInlineEmojiSearchAction()) {
+            mSuggestionStripViewAccessor.showSuggestionStrip();
+        }
+    }
+
+    /** like above, waiting at most [timeoutMillis] for the suggestions (Tasta: longer before committing an autocorrection) */
+    public void performUpdateSuggestionStripSync(SettingsValues settingsValues, InputStyle inputStyle, long timeoutMillis) {
+        mTastaStripSeq.incrementAndGet(); // Tasta: background requests still running are out of date now
+        mTastaInFlight = null;
         long startTimeMillis = 0;
         if (DebugFlags.DEBUG_ENABLED) {
             startTimeMillis = SystemClock.elapsedRealtime();
@@ -1760,7 +1885,10 @@ public final class InputLogic {
         }
 
         AsyncResultHolder<SuggestedWords> holder = new AsyncResultHolder<>("Suggest");
-        TextAtCursor textAtCursor = mConnection.getTextAtCursor(); // get it now, because in callback we time out (thread issue with InputConnection?)
+        // get it now, because in callback we time out (thread issue with InputConnection?); Tasta: from the cache when typing at the end of a word
+        TextAtCursor textAtCursor = helium314.keyboard.latin.tasta.TastaTune.cachedTextAtCursor && mWordComposer.isComposingWord()
+                && !mWordComposer.isResumed() && !mWordComposer.isCursorFrontOrMiddleOfComposingWord()
+                ? mConnection.tastaTextAtCursorCached() : mConnection.getTextAtCursor();
         String typedWordString = mWordComposer.getTypedWord(); // get it now, because in edge cases it might have changed by the time we execute the callback
         mInputLogicHandler.getSuggestedWords(() -> getSuggestedWords(
             inputStyle, textAtCursor, SuggestedWords.NOT_A_SEQUENCE_NUMBER,
@@ -1780,18 +1908,12 @@ public final class InputLogic {
             }
         ));
         // This line may cause the current thread to wait.
-        final SuggestedWords suggestedWords = holder.get(null,
-                Constants.GET_SUGGESTED_WORDS_TIMEOUT);
-        if (suggestedWords != null) {
-            // Prefer clipboard suggestions (if available and setting is enabled) over beginning of sentence predictions.
-            if (!(suggestedWords.getInputStyle() == InputStyle.BEGINNING_OF_SENTENCE_PREDICTION
-                    && mLatinIME.tryShowClipboardSuggestion())) {
-                mSuggestionStripViewAccessor.setSuggestions(suggestedWords);
-            }
-            if (!suggestedWords.isEmpty() && settingsValues.mSuggestionsEnabled && isInlineEmojiSearchAction()) {
-                mSuggestionStripViewAccessor.showSuggestionStrip();
-            }
-        }
+        final long tastaWait = helium314.keyboard.latin.tasta.TastaPerf.start();
+        final SuggestedWords suggestedWords = holder.get(null, timeoutMillis);
+        helium314.keyboard.latin.tasta.TastaPerf.end("sync-wait", tastaWait);
+        mTastaSuggestionsStale = suggestedWords == null;
+        if (suggestedWords == null) helium314.keyboard.latin.tasta.TastaPerf.event("sync-timeout " + typedWordString);
+        if (suggestedWords != null) showStripSuggestions(suggestedWords, settingsValues);
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = SystemClock.elapsedRealtime() - startTimeMillis;
             Log.d(TAG, "performUpdateSuggestionStripSync() : " + runTimeMillis + " ms to finish");
@@ -2368,8 +2490,10 @@ public final class InputLogic {
      * @param separator the separator that's causing the commit to happen.
      */
     private void commitCurrentAutoCorrection(SettingsValues settingsValues, String separator, LatinIME.UIHandler handler) {
-        // Complete any pending suggestions query first
-        if (handler.hasPendingUpdateSuggestions()) {
+        // Tasta: a background strip request for this word may still be running: wait for it (no second search)
+        if (!handler.hasPendingUpdateSuggestions() && mTastaSuggestionsStale) tastaAwaitInFlight(settingsValues);
+        // Complete any pending suggestions query first (Tasta: or one that timed out, see mTastaSuggestionsStale)
+        if (handler.hasPendingUpdateSuggestions() || mTastaSuggestionsStale) {
             handler.cancelUpdateSuggestionStrip();
             // To know the input style here, we should retrieve the in-flight "update suggestions"
             // message and read its arg1 member here. However, the Handler class does not let
@@ -2379,7 +2503,9 @@ public final class InputLogic {
             // for application-specified completions. As for recorrections, we never auto-correct,
             // so we don't come here either. Hence, the input style is necessarily
             // INPUT_STYLE_TYPING.
-            performUpdateSuggestionStripSync(settingsValues, InputStyle.TYPING);
+            // Tasta: wait longer here than for the strip. If the suggestions for the last letter are late (a slow
+            // phone, a busy moment), the autocorrection would otherwise come from the letter before (stale).
+            performUpdateSuggestionStripSync(settingsValues, InputStyle.TYPING, Constants.COMMIT_SUGGESTED_WORDS_TIMEOUT);
         }
         SuggestedWordInfo autoCorrectionOrNull = mWordComposer.getAutoCorrectionOrNull();
         String typedWord = mWordComposer.getTypedWord();

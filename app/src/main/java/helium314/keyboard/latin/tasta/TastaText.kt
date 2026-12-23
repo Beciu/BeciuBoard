@@ -9,8 +9,11 @@ object TastaText {
 
     /** lowercase, without diacritics; also maps cedilla ş/ţ and comma ș/ț to s/t */
     @JvmStatic
-    fun strip(word: String): String =
-        combiningMarks.replace(Normalizer.normalize(word.lowercase(Locale.ROOT), Normalizer.Form.NFD), "")
+    fun strip(word: String): String {
+        // most words are plain a-z: skip the Unicode normalization and the regex (called for every candidate on every key)
+        if (word.all { it.code < 0x80 }) return word.lowercase(Locale.ROOT)
+        return combiningMarks.replace(Normalizer.normalize(word.lowercase(Locale.ROOT), Normalizer.Form.NFD), "")
+    }
 
     /** true if [suggestion] is [typed] with diacritics or hyphens added or changed (sa -> să, si -> și,
      *  nam -> n-am, tiam -> ți-am, intro -> într-o), case ignored */
@@ -65,4 +68,14 @@ object TastaText {
         }
         return d[a.length][b.length]
     }
+
+    /** English words always written with a capital that are not names: days, months, languages, nationalities */
+    val ENGLISH_CAPITALS = listOf(
+        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+        "January", "February", "March", "April", "June", "July", "August", "September", "October", "November", "December",
+        "English", "British", "American", "French", "German", "Spanish", "Italian", "Romanian", "Russian", "Chinese",
+        "Japanese", "Korean", "Portuguese", "Dutch", "Greek", "Turkish", "Polish", "Hungarian", "Swedish", "Irish",
+        "Scottish", "Canadian", "Australian", "Indian", "Arabic", "European", "African", "Asian", "Mexican", "Brazilian",
+        "Christmas", "Easter"
+    )
 }

@@ -109,6 +109,31 @@ object TastaTune {
     @JvmField var strippedPairsRatio = 3
     /** TastaPrevFix: a lowercase typed word belongs to a language only as a lowercase word there (maine, not Maine) */
     @JvmField var exactTypedLanguages = true
+    /** TastaPrevFix: a short Romanian word the next word decides (sa tasteze -> să, mă sunat -> m-a), from the subtitle
+     *  pairs with the word before: on/off, how many times likelier the new form must be, and the fewest times the new
+     *  form must have been seen before the next word */
+    @JvmField var prevShortWords = true
+    @JvmField var prevShortRatio = 5f
+    @JvmField var prevShortMinPair = 20L
+    /** TastaPrevFix: a one-slip correction (mowr -> mower) replaced by a better scored candidate the words around
+     *  make far likelier (be more careful): on/off, the decoder score ratio over the correction, the ln margin */
+    /** TastaPrevFix.realWord: a typed final vowel is never dropped (spalata -> spălată stays, not spălat) */
+    @JvmField var realWordKeepsFinalVowel = true
+    /** Suggest: a capital tapped twice before an apostrophe word (LLet's -> Let's, II'd -> I'd) */
+    @JvmField var doubledCapitalApostrophe = true
+    /** Suggest: an unknown capitalized word near Monday / French / English... (TastaText.ENGLISH_CAPITALS) */
+    @JvmField var capitalWords = true
+    /** InputLogic: suggestion strip updates while typing run without blocking the keys (commits still wait) */
+    @JvmField var asyncStrip = true
+    /** InputLogic: background strip requests take the text at the cursor from the connection's cache */
+    @JvmField var cachedTextAtCursor = true
+    /** TastaPrevFix: don' + an English next word -> don't, when the English pairs are this many times stronger */
+    @JvmField var contractionNext = true
+    @JvmField var contractionMinPair = 20L
+    @JvmField var contractionRatio = 10L
+    @JvmField var prevNearMiss = true
+    @JvmField var prevNearMissRatio = 1.5f
+    @JvmField var prevNearMissMargin = 3.0
     /** TastaPrevFix: a hyphen respelling that never precedes a common next word is undone (Sami a, not Să-mi a) */
     @JvmField var unpairedRespelling = true
     @JvmField var unpairedExpected = 50
@@ -122,6 +147,13 @@ object TastaTune {
     @JvmField var finalAPairsMin = 50
     @JvmField var finalAPairsCap = 300
     @JvmField var finalAPairsStrongLeft = 200f
+    /** letters in the wrong order -> the most common word with the same letters (aswmoe -> awesome) */
+    @JvmField var anagrams = true
+    @JvmField var anagramMinCount = 500
+    @JvmField var anagramMinCount6 = 300
+    @JvmField var anagramMinCountLong = 100
+    @JvmField var anagramRatio = 3f
+    @JvmField var anagramOverNear = 5f
     @JvmField var predictionWordCache = true
     @JvmField var predictionWordCacheMs = 600_000L
     /** a capital typed by hand may get diacritics when the dictionary writes the word with a capital (Franța) */

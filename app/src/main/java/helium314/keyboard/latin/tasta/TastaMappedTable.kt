@@ -61,13 +61,25 @@ class TastaMappedTable(private val assetDir: String) {
         }
     }
 
+    /** the value stored for [key] in table [name] as UTF-8 bytes, or null */
+    fun getBytes(name: String, key: String): ByteArray? {
+        val table = tables[name] ?: return null
+        val r = range(name, key) ?: return null
+        val b = table.buffer.duplicate()
+        val bytes = ByteArray(r[1] - r[0])
+        b.position(r[0])
+        b.get(bytes)
+        return bytes
+    }
+
     /** the value stored for [key] in table [name], or null */
     fun get(name: String, key: String): String? {
         val table = tables[name] ?: return null
         val r = range(name, key) ?: return null
         val b = table.buffer.duplicate()
         val bytes = ByteArray(r[1] - r[0])
-        for (i in bytes.indices) bytes[i] = b.get(r[0] + i)
+        b.position(r[0])
+        b.get(bytes) // one bulk copy: values can be long (130 KB)
         return String(bytes, Charsets.UTF_8)
     }
 

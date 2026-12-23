@@ -33,13 +33,28 @@ object TastaPairs {
 
     fun isReady(language: String) = table.isReady(language)
 
+    // how often a word was seen: asked for the same few words many times per key (each a search of the table)
+    private val leadingCache = object : LinkedHashMap<String, Long>(1024, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 4096
+    }
+
+    /** the count at the start of [word]'s line in [language], or null if it has no line */
+    private fun leading(language: String, word: String): Long? {
+        val key = "$language\u0000$word"
+        synchronized(leadingCache) { leadingCache[key]?.let { return if (it < 0) null else it } }
+        if (!table.isReady(language)) return null
+        val value = table.leadingNumber(language, word)
+        synchronized(leadingCache) { leadingCache[key] = value ?: -1L }
+        return value
+    }
+
     private fun total(language: String): Double? = totals[language]
         ?: table.get(language, "\u0001")?.trim()?.toDoubleOrNull()?.also { totals[language] = it }
 
     /** how often [word] was seen in [language] (0 if fewer than 20 times), or -1 if the table is not open */
     fun count(language: String, word: String): Long {
         if (!table.isReady(language)) return -1
-        return table.leadingNumber(language, word.lowercase()) ?: 0
+        return leading(language, word.lowercase()) ?: 0
     }
 
     /**
@@ -49,47 +64,164 @@ object TastaPairs {
     fun expectedPair(language: String, previous: String, word: String): Double {
         val total = total(language) ?: return 0.0
         val l = line(language, previous.lowercase()) ?: return 0.0
-        val expected = l.count * ((table.leadingNumber(language, word.lowercase()) ?: 0) / total)
-        val rarest = l.next.lastOrNull()?.second ?: 0
+        val expected = l.count * ((leading(language, word.lowercase()) ?: 0) / total)
+        val rarest = l.rarest
         return if (expected > rarest) expected else 0.0
     }
 
     /** how often [word] followed [previous] in [language] (0 if never or not open) */
     fun pairCount(language: String, previous: String, word: String): Long {
         if (!table.isReady(language)) return 0
-        return table.numberAfter(language, previous.lowercase(), word.lowercase()) ?: 0
+        return line(language, previous.lowercase())?.countOf(word.lowercase())?.toLong() ?: 0
     }
 
     /** ln P([word] | [previous]) in [language], the pair count blended with how common the word is; null if not open */
     fun logProbability(language: String, previous: String?, word: String): Double? {
         val total = total(language) ?: return null
         val w = word.lowercase()
-        val p = ((table.leadingNumber(language, w) ?: 0) + 0.5) / total
+        val p = ((leading(language, w) ?: 0) + 0.5) / total
         if (previous == null) return ln(p)
         val prev = previous.lowercase()
-        val count = table.leadingNumber(language, prev) ?: return ln(p)
-        val pair = table.numberAfter(language, prev, w) ?: 0
-        return ln((pair + SMOOTHING * p) / (count + SMOOTHING))
+        // the previous word's line is parsed once and kept: common words have lines of up to 130 KB (de), too long
+        // to search again for every candidate on every key
+        val l = line(language, prev) ?: return ln(p)
+        val pair = l.countOf(w) ?: 0
+        return ln((pair + SMOOTHING * p) / (l.count + SMOOTHING))
     }
 
-    /** a word's line, parsed: its count and the words after it with their counts, most common first */
-    class Line(val count: Long, val next: List<Pair<String, Int>>) {
-        val byWord: Map<String, Int> by lazy { next.toMap() }
+    /**
+     * a word's line: its count and the words after it with their counts, most common first ("count w1 n1 w2 n2 ...").
+     * Kept as bytes: common words have up to 20000 followers (de), too many to turn into objects on every new word.
+     * [countOf] uses a hash index of the followers, built on first use with one pass over the bytes.
+     */
+    class Line(private val bytes: ByteArray, val count: Long) {
+        private val index: LongArray by lazy { buildIndex() } // open addressing: [hash, count] pairs
+
+        /** the count stored after [word], or null if [word] is not in the line */
+        fun countOf(word: String): Int? {
+            val idx = index
+            val key = word.toByteArray(Charsets.UTF_8)
+            val h = hash(key, 0, key.size)
+            val slots = idx.size / 2
+            var i = (h.toInt() and Int.MAX_VALUE) % slots
+            while (true) {
+                val k = idx[2 * i]
+                if (k == 0L) return null
+                if (k == h) return idx[2 * i + 1].toInt()
+                i = (i + 1) % slots
+            }
+        }
+
+        /** the count of the last (rarest) follower, 0 if none */
+        val rarest: Int by lazy {
+            var end = bytes.size
+            while (end > 0 && bytes[end - 1] == SPACE) end--
+            var start = end
+            while (start > 0 && bytes[start - 1] != SPACE) start--
+            // a line with no followers has only its count
+            if (start == 0) 0 else number(start, end) ?: 0
+        }
+
+        /** the followers in order, most common first, until [action] returns false; [firstChar] (lowercase ASCII)
+         *  skips followers that start with another ASCII letter without making strings of them */
+        fun forEachNext(firstChar: Char? = null, action: (String, Int) -> Boolean) {
+            var pos = skipToken(0)
+            while (pos < bytes.size) {
+                val ws = pos
+                val we = tokenEnd(ws)
+                val ns = we + 1
+                if (ns >= bytes.size) return
+                val ne = tokenEnd(ns)
+                pos = ne + 1
+                val n = number(ns, ne) ?: continue
+                val b = bytes[ws].toInt()
+                if (firstChar != null && b >= 0 && b.toChar().lowercaseChar() != firstChar) continue
+                if (!action(String(bytes, ws, we - ws, Charsets.UTF_8), n)) return
+            }
+        }
+
+        /** the first [n] followers */
+        fun top(n: Int): List<Pair<String, Int>> {
+            val out = ArrayList<Pair<String, Int>>(n)
+            if (n > 0) forEachNext { w, c -> out.add(w to c); out.size < n }
+            return out
+        }
+
+        private fun tokenEnd(start: Int): Int {
+            var p = start
+            while (p < bytes.size && bytes[p] != SPACE) p++
+            return p
+        }
+
+        private fun skipToken(start: Int): Int = tokenEnd(start) + 1
+
+        private fun number(start: Int, end: Int): Int? {
+            if (start >= end) return null
+            var n = 0L
+            for (p in start until end) {
+                val d = bytes[p] - '0'.code.toByte()
+                if (d < 0 || d > 9) return null
+                n = n * 10 + d
+            }
+            return if (n > Int.MAX_VALUE) null else n.toInt()
+        }
+
+        private fun buildIndex(): LongArray {
+            val t0 = TastaPerf.start()
+            try { return buildIndexTimed() } finally { TastaPerf.end("pairs-index", t0) }
+        }
+
+        private fun buildIndexTimed(): LongArray {
+            var tokens = 0
+            for (b in bytes) if (b == SPACE) tokens++
+            var slots = 16
+            while (slots < tokens + 8) slots *= 2 // tokens / 2 followers: at most half full
+            val idx = LongArray(2 * slots)
+            var pos = skipToken(0)
+            while (pos < bytes.size) {
+                val ws = pos
+                val we = tokenEnd(ws)
+                val ns = we + 1
+                if (ns >= bytes.size) break
+                val ne = tokenEnd(ns)
+                pos = ne + 1
+                val n = number(ns, ne) ?: continue
+                val h = hash(bytes, ws, we)
+                var i = (h.toInt() and Int.MAX_VALUE) % slots
+                while (idx[2 * i] != 0L && idx[2 * i] != h) i = (i + 1) % slots
+                if (idx[2 * i] == 0L) { idx[2 * i] = h; idx[2 * i + 1] = n.toLong() } // the first occurrence counts
+            }
+            return idx
+        }
+
+        companion object {
+            private const val SPACE = ' '.code.toByte()
+
+            /** FNV-1a, 64 bits, never 0 (0 marks an empty slot) */
+            fun hash(b: ByteArray, start: Int, end: Int): Long {
+                var h = -0x340d631b7bdddcdbL
+                for (p in start until end) { h = h xor (b[p].toLong() and 0xff); h *= 0x100000001b3L }
+                return if (h == 0L) 1L else h
+            }
+        }
     }
     private val lines = object : LinkedHashMap<String, Line?>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Line?>?) = size > 8
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Line?>?) = size > 96
     }
 
     /** [word]'s parsed line in [language] (kept for the last few words), or null if not in the table */
     fun line(language: String, word: String): Line? {
         val key = "$language\u0000$word"
         synchronized(lines) { if (lines.containsKey(key)) return lines[key] }
-        val value = table.get(language, word)
+        val t0 = TastaPerf.start()
+        val value = table.getBytes(language, word)
         val parsed = value?.let { v ->
-            val parts = v.split(' ')
-            val count = parts[0].toLongOrNull() ?: return@let null
-            Line(count, (0 until (parts.size - 1) / 2).mapNotNull { i -> parts[2 * i + 2].toIntOrNull()?.let { parts[2 * i + 1] to it } })
+            var end = 0
+            while (end < v.size && v[end] != ' '.code.toByte()) end++
+            val count = String(v, 0, end, Charsets.US_ASCII).toLongOrNull() ?: return@let null
+            Line(v, count)
         }
+        TastaPerf.end("pairs-line", t0)
         synchronized(lines) { lines[key] = parsed }
         return parsed
     }
@@ -104,15 +236,15 @@ object TastaPairs {
         val cap = TastaTune.completionLanguageCap.toDouble()
         val prevShare = if (cap <= 0.0) emptyMap() else languages.associateWith { language ->
             val total = total(language) ?: return@associateWith 0.0
-            ln(((table.leadingNumber(language, prev) ?: 0) + 0.5) / total)
+            ln(((leading(language, prev) ?: 0) + 0.5) / total)
         }
         val bestShare = prevShare.values.maxOrNull() ?: 0.0
         return languages.mapNotNull { language ->
             val total = total(language) ?: return@mapNotNull null
-            val p = ((table.leadingNumber(language, w) ?: 0) + 0.5) / total
+            val p = ((leading(language, w) ?: 0) + 0.5) / total
             val weight = if (cap <= 0.0) 0.0 else maxOf(-cap, (prevShare[language] ?: 0.0) - bestShare)
             val l = line(language, prev) ?: return@mapNotNull ln(p) + weight
-            ln(((l.byWord[w] ?: 0) + SMOOTHING * p) / (l.count + SMOOTHING)) + weight
+            ln(((l.countOf(w) ?: 0) + SMOOTHING * p) / (l.count + SMOOTHING)) + weight
         }.maxOrNull()
     }
 

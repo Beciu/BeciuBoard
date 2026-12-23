@@ -168,6 +168,8 @@ public final class BinaryDictionary extends Dictionary {
     private static native void closeNative(long dict);
     private static native int getFormatVersionNative(long dict);
     private static native int getProbabilityNative(long dict, int[] word);
+    private static native void getWordAttributesNative(long dict, int[] word, int[] outInfo);
+    private static native int[] getAllWordsNative(long dict, int minProbability);
     private static native int getMaxProbabilityOfExactMatchesNative(long dict, int[] word);
     private static native int getNgramProbabilityNative(long dict, int[][] prevWordCodePointArrays,
             boolean[] isBeginningOfSentenceArray, int[] word);
@@ -420,6 +422,51 @@ public final class BinaryDictionary extends Dictionary {
      * Method to iterate all words in the dictionary for makedict.
      * If token is 0, this method newly starts iterating the dictionary.
      */
+    /** Tasta: the next word with its probability and flags only, see {@link #getNextWordLight(int, int[])} */
+    public static final class NextWordLight {
+        public final String mWord;
+        public final int mProbability;
+        public final boolean mIsNotAWord;
+        public final boolean mIsPossiblyOffensive;
+        public final int mNextToken;
+
+        NextWordLight(final String word, final int probability, final boolean isNotAWord,
+                final boolean isPossiblyOffensive, final int nextToken) {
+            mWord = word;
+            mProbability = probability;
+            mIsNotAWord = isNotAWord;
+            mIsPossiblyOffensive = isPossiblyOffensive;
+            mNextToken = nextToken;
+        }
+    }
+
+    /**
+     * Tasta: like {@link #getNextWordProperty(int)}, but without the word's n-grams and shortcuts (much faster for
+     * walking a whole dictionary). The beginning-of-sentence entry comes back with an empty word.
+     */
+    public NextWordLight getNextWordLight(final int token) {
+        final int[] codePoints = new int[DICTIONARY_MAX_WORD_LENGTH];
+        final boolean[] isBeginningOfSentence = new boolean[1];
+        final int nextToken = getNextWordNative(mNativeDict, token, codePoints, isBeginningOfSentence);
+        final String word = StringUtils.getStringFromNullTerminatedCodePointArray(codePoints);
+        if (isBeginningOfSentence[0] || word.isEmpty()) {
+            return new NextWordLight("", NOT_A_PROBABILITY, false, false, nextToken);
+        }
+        final int[] info = new int[] { NOT_A_PROBABILITY, 0, 0 };
+        getWordAttributesNative(mNativeDict, StringUtils.toCodePointArray(word), info);
+        return new NextWordLight(word, info[0], info[1] != 0, info[2] != 0, nextToken);
+    }
+
+    /**
+     * Tasta: the dictionary's words in one walk (fast), see getAllWordsNative in the JNI code: with
+     * minProbability >= 0 the words of at least that probability packed as [probability | offensive << 8 |
+     * length << 16, code points...], with minProbability < 0 the number of words per probability (256 values).
+     * Null if the dictionary format cannot do it.
+     */
+    public int[] getAllWords(final int minProbability) {
+        return getAllWordsNative(mNativeDict, minProbability);
+    }
+
     public GetNextWordPropertyResult getNextWordProperty(final int token) {
         final int[] codePoints = new int[DICTIONARY_MAX_WORD_LENGTH];
         final boolean[] isBeginningOfSentence = new boolean[1];

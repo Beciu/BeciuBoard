@@ -81,7 +81,9 @@ object TastaGlide {
 
     private fun loadWordsLocked(context: Context, locale: Locale): WordList? {
         val dictFile = mainDictFile(context, locale) ?: return null
-        val cache = File(context.noBackupFilesDir, "glide_${locale.toLanguageTag()}_${dictFile.length()}_${dictFile.lastModified()}.txt")
+        // named by the dictionary's content, not its file date: the app extracts its dictionaries again after every
+        // update, and building the list again takes minutes for Romanian (completions are weaker until it is done)
+        val cache = File(context.noBackupFilesDir, "glide_${locale.toLanguageTag()}_${dictFile.length()}_c${contentCrc(dictFile)}.txt")
         if (cache.isFile) {
             val w = ArrayList<String>(MAX_WORDS)
             val f = ArrayList<Int>(MAX_WORDS)
@@ -97,14 +99,20 @@ object TastaGlide {
         val all = ArrayList<Triple<String, Int, Boolean>>(200_000)
         try {
             var token = 0
+            val t0 = System.currentTimeMillis()
+            if (readAllWords(dict, all)) {
+                Log.i(TAG, "read ${all.size} words of $locale in one walk in ${System.currentTimeMillis() - t0} ms")
+            } else {
+            // word, probability and flags only: getNextWordProperty also reads every n-gram (minutes for Romanian)
             do {
-                val next = dict.getNextWordProperty(token)
-                val p = next.mWordProperty
-                if (p != null && !p.mIsNotAWord && p.probability > 0 && p.mWord.isNotEmpty()
-                        && p.mWord.all { it.isLetter() || it == '-' || it == '\'' })
-                    all.add(Triple(p.mWord, p.probability, p.mIsPossiblyOffensive))
+                val next = dict.getNextWordLight(token)
+                if (!next.mIsNotAWord && next.mProbability > 0 && next.mWord.isNotEmpty()
+                        && next.mWord.all { it.isLetter() || it == '-' || it == '\'' })
+                    all.add(Triple(next.mWord, next.mProbability, next.mIsPossiblyOffensive))
                 token = next.mNextToken
             } while (token != 0)
+            Log.i(TAG, "read ${all.size} words of $locale in ${System.currentTimeMillis() - t0} ms")
+            }
         } finally {
             dict.close()
         }
@@ -114,6 +122,50 @@ object TastaGlide {
         runCatching { cache.bufferedWriter().use { out -> kept.forEach { out.write("${it.first}\t${it.second}\t${if (it.third) 1 else 0}\n") } } }
         return WordList(locale, Array(kept.size) { kept[it].first }, IntArray(kept.size) { kept[it].second },
             BooleanArray(kept.size) { kept[it].third })
+    }
+
+    /**
+     * the words that can make the list, in dictionary order, from one walk of the dictionary in native code: only
+     * those frequent enough to be among the [MAX_WORDS] most frequent (the rest would be cut below anyway). False if
+     * the dictionary format cannot do it.
+     */
+    private fun readAllWords(dict: BinaryDictionary, out: ArrayList<Triple<String, Int, Boolean>>): Boolean {
+        val histogram = dict.getAllWords(-1) ?: return false
+        // the lowest probability that keeps 10 % more words than needed (some are dropped below: not letters)
+        var min = 1
+        var count = 0
+        for (p in 255 downTo 1) {
+            count += histogram[p]
+            if (count >= MAX_WORDS + MAX_WORDS / 10) { min = p; break }
+        }
+        while (true) {
+            out.clear()
+            val packed = dict.getAllWords(min) ?: return false
+            var i = 0
+            while (i < packed.size) {
+                val head = packed[i]
+                val length = head ushr 16
+                val word = String(packed, i + 1, length)
+                i += 1 + length
+                if (word.all { it.isLetter() || it == '-' || it == '\'' })
+                    out.add(Triple(word, head and 0xFF, (head shr 8) and 1 == 1))
+            }
+            if (out.size >= MAX_WORDS || min <= 1) return true
+            min = maxOf(1, min - 10)
+        }
+    }
+
+    private fun contentCrc(file: File): Long {
+        val crc = java.util.zip.CRC32()
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                crc.update(buffer, 0, n)
+            }
+        }
+        return crc.value
     }
 
     private fun mainDictFile(context: Context, locale: Locale): File? {

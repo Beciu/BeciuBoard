@@ -29,6 +29,8 @@ import helium314.keyboard.latin.tasta.ExcludedWords
 import helium314.keyboard.latin.tasta.TastaFinalA
 import helium314.keyboard.latin.tasta.TastaTwoSlips
 import helium314.keyboard.latin.tasta.TastaPairs
+import helium314.keyboard.latin.tasta.TastaAnagrams
+import helium314.keyboard.latin.tasta.TastaPerf
 import helium314.keyboard.latin.utils.JniUtils
 import helium314.keyboard.latin.tasta.TastaText
 import helium314.keyboard.latin.tasta.TastaRank
@@ -81,6 +83,16 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
 
     fun getSuggestedWords(wordComposer: WordComposer, textAtCursor: TextAtCursor?, ngramContext: NgramContext, keyboard: Keyboard,
                           settingsValuesForSuggestion: SettingsValuesForSuggestion, isCorrectionEnabled: Boolean,
+                          inputStyle: InputStyle, sequenceNumber: Int): SuggestedWords {
+        val t = TastaPerf.start()
+        val r = getSuggestedWordsTimed(wordComposer, textAtCursor, ngramContext, keyboard, settingsValuesForSuggestion,
+            isCorrectionEnabled, inputStyle, sequenceNumber)
+        TastaPerf.end(if (wordComposer.isComposingWord) "suggest" else "predict", t)
+        return r
+    }
+
+    private fun getSuggestedWordsTimed(wordComposer: WordComposer, textAtCursor: TextAtCursor?, ngramContext: NgramContext, keyboard: Keyboard,
+                          settingsValuesForSuggestion: SettingsValuesForSuggestion, isCorrectionEnabled: Boolean,
                           inputStyle: InputStyle, sequenceNumber: Int): SuggestedWords =
         if (wordComposer.isBatchMode) {
             getSuggestedWordsForBatchInput(wordComposer, ngramContext, keyboard, settingsValuesForSuggestion,
@@ -100,10 +112,13 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         if (!wordComposer.isResumed && typedWordString.lowercase() != TastaText.strip(typedWordString))
             lastTypedDiacriticAt = System.currentTimeMillis()
         val resultsArePredictions = !wordComposer.isComposingWord
+        val tDecoder = TastaPerf.start()
         val suggestionResults = if (typedWordString.isEmpty())
                 getNextWordSuggestions(ngramContext, keyboard, inputStyleIfNotPrediction, settingsValuesForSuggestion)
             else mDictionaryFacilitator.getSuggestionResults(wordComposer.composedDataSnapshot, ngramContext, keyboard,
                 settingsValuesForSuggestion, SESSION_ID_TYPING, inputStyleIfNotPrediction)
+        TastaPerf.end(if (typedWordString.isEmpty()) "predict-decoder" else "decoder", tDecoder)
+        var tastaLap = TastaPerf.start()
         val trailingSingleQuotesCount = StringUtils.getTrailingSingleQuotesCount(typedWordString)
         val capsMode = getCapsModeForTyping(wordComposer, keyboard)
         val suggestionsContainer = ArrayList(suggestionResults)
@@ -135,17 +150,25 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         val typedWordFirstOccurrenceWordInfo = suggestionsContainer.firstOrNull { it.word == capitalizedTypedWord }
         val firstOccurrenceOfTypedWordInSuggestions = SuggestedWordInfo.removeDupsAndTypedWord(capitalizedTypedWord, suggestionsContainer)
         tastaDropOldSpellings(typedWordString, suggestionsContainer)
+        tastaLap = TastaPerf.lap("s01", tastaLap)
         // Tasta: two languages can offer the same next word in other case (English I, Romanian i): show it once
         if (resultsArePredictions) {
             val seen = HashSet<String>()
             suggestionsContainer.removeAll { !it.isEmoji && !seen.add(it.word.lowercase()) }
+            var p = TastaPerf.start()
             tastaSentenceStartPredictions(ngramContext, suggestionsContainer)
+            p = TastaPerf.lap("p1-sentencestart", p)
             tastaPredictionsAfterName(ngramContext, suggestionsContainer)
+            p = TastaPerf.lap("p2-aftername", p)
             tastaPredictionFragments(ngramContext, suggestionsContainer)
+            p = TastaPerf.lap("p3-fragments", p)
             tastaPredictionLanguage(ngramContext, suggestionsContainer)
+            p = TastaPerf.lap("p4-language", p)
             tastaNextWordsAfterTwo(ngramContext, suggestionsContainer)
+            TastaPerf.end("p5-aftertwo", p)
         }
         makeFirstTwoSuggestionsNonEmoji(suggestionsContainer)
+        tastaLap = TastaPerf.lap("s02", tastaLap)
         // Tasta: after one or two letters an emoji only guesses at a word; the slot is better used for a word
         // (🧲 for "u", 🎂 for "la", 🇫🇷 for "fr"). From the third letter on they show as before (pizza 🍕).
         if (!resultsArePredictions && typedWordString.codePointCount(0, typedWordString.length) < TastaRank.EMOJI_MIN_LETTERS) {
@@ -153,6 +176,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             if (emojis.isNotEmpty()) { suggestionsContainer.removeAll(emojis.toSet()); suggestionsContainer.addAll(emojis) }
         }
         var tastaFirst = tastaRerank(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer, ngramContext)
+        tastaLap = TastaPerf.lap("s03", tastaLap)
         // Tasta: several proper spellings of the typed word (sa: să / s-a, ma: mă / m-a): the previous word picks one
         if (tastaPickRespellingByContext(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer, ngramContext))
             tastaFirst = null
@@ -177,6 +201,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             { tastaPairFrequency(ngramContext, it) },
             { typed, variant -> tastaTypedFitsOwnLanguage(typed, variant, ngramContext) }
         )
+        tastaLap = TastaPerf.lap("s04", tastaLap)
         // Tasta: an unknown word one slip away from a single listed word (kkonw, drunkn, teleffonl) is corrected,
         // even when the decoder scored that word too low
         var hasAutoCorrection = hasAutoCorrectionByRules
@@ -190,6 +215,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 hasAutoCorrection = true
             }
         }
+        tastaLap = TastaPerf.lap("s05", tastaLap)
         // Tasta: a short word with one letter tapped twice (oo, dee, DDe, WWe) becomes the common word without it
         if (!hasAutoCorrection && isCorrectionEnabled) {
             val doubled = tastaDoubledLetter(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer)
@@ -199,6 +225,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 hasAutoCorrection = true
             }
         }
+        tastaLap = TastaPerf.lap("s06", tastaLap)
         // Tasta: an unknown word two slips away from a common one the decoder didn't find (hsould -> should)
         if (!hasAutoCorrection && isCorrectionEnabled && !resultsArePredictions) {
             val slipped = tastaTwoSlips(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer, ngramContext)
@@ -208,6 +235,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 hasAutoCorrection = true
             }
         }
+        tastaLap = TastaPerf.lap("s07", tastaLap)
         // Tasta: a hyphenated word with a slip in one part (gpod-looking -> good-looking)
         if (!hasAutoCorrection && isCorrectionEnabled && !resultsArePredictions) {
             val fixedParts = tastaHyphenParts(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer)
@@ -217,6 +245,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 hasAutoCorrection = true
             }
         }
+        tastaLap = TastaPerf.lap("s08", tastaLap)
         // Tasta: an unknown word with one clear candidate, every other one far behind; after the other rules (astaim: two slips -> știam) (svimba -> schimba, exfrsie -> excursie)
         if (!hasAutoCorrection && isCorrectionEnabled && allowsToBeAutoCorrected && !resultsArePredictions) {
             val sole = tastaSoleCandidate(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer, ngramContext)
@@ -225,6 +254,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 hasAutoCorrection = true
             }
         }
+        tastaLap = TastaPerf.lap("s09", tastaLap)
         // Tasta: a dictionary word almost nobody writes, one slip from a very common one (Tocai -> Tocmai, vani -> bani, inul -> unul)
         if (!hasAutoCorrection && isCorrectionEnabled && !resultsArePredictions) {
             val rare = tastaRareValidWord(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer, ngramContext)
@@ -233,6 +263,22 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 hasAutoCorrection = true
             }
         }
+        tastaLap = TastaPerf.lap("s10", tastaLap)
+        // Tasta: letters typed in the wrong order (aswmoe -> awesome, foaert -> foarte): the most common word with the same letters
+        if (isCorrectionEnabled && !resultsArePredictions && suggestionsContainer.isNotEmpty()) {
+            val typedNow = capitalizedTypedWord.dropLast(trailingSingleQuotesCount)
+            val pick = tastaAnagram(wordComposer, typedNow, if (hasAutoCorrection) suggestionsContainer[0].word else null)
+            if (pick != null) {
+                val i = suggestionsContainer.indexOfFirst { it.word == pick }
+                val source = suggestionsContainer.firstOrNull { it.sourceDict.mDictType == Dictionary.TYPE_MAIN }?.sourceDict
+                    ?: suggestionsContainer[0].sourceDict
+                val info = if (i >= 0) suggestionsContainer.removeAt(i) else SuggestedWordInfo(pick, "", suggestionsContainer[0].score,
+                    SuggestedWordInfo.KIND_CORRECTION, source, SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE)
+                suggestionsContainer.add(0, info)
+                hasAutoCorrection = true
+            }
+        }
+        tastaLap = TastaPerf.lap("s11", tastaLap)
         // Tasta: lowercase letters only capitalized into a rare name (aare -> Aare): a far more common word a slip away was meant (are)
         if (hasAutoCorrection && isCorrectionEnabled && !resultsArePredictions && TastaTune.rareNames) {
             val typedNow = capitalizedTypedWord.dropLast(trailingSingleQuotesCount)
@@ -261,6 +307,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                     }
             }
         }
+        tastaLap = TastaPerf.lap("s12", tastaLap)
         // Tasta: two swapped letters are a common slip: a clearly more common swap fix wins over the correction (raelly -> really)
         if (hasAutoCorrection && isCorrectionEnabled && !resultsArePredictions && TastaTune.swapOverDecoder) {
             val swapped = tastaSwapOverCorrection(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer)
@@ -269,17 +316,31 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                 suggestionsContainer.add(0, swapped)
             }
         }
+        // Tasta: an unknown capitalized word close to an English word that is always capitalized but is not a name
+        // (Fnech -> French, Enfish -> English, Mnday -> Monday, not the name Mandy)
+        if (isCorrectionEnabled && !resultsArePredictions && TastaTune.capitalWords) {
+            val capital = tastaCapitalWord(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer, hasAutoCorrection)
+            if (capital != null) {
+                suggestionsContainer.removeAll { it.word == capital.word }
+                suggestionsContainer.add(0, capital)
+                hasAutoCorrection = true
+            }
+        }
+        tastaLap = TastaPerf.lap("s13", tastaLap)
         // Tasta: a final a / ă typed as "a" by someone who does not type diacritics: the context picks (fața / față)
         if (isCorrectionEnabled && !resultsArePredictions) {
             tastaFinalA(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer,
                 hasAutoCorrection, ngramContext)?.let { hasAutoCorrection = it }
         }
+        tastaLap = TastaPerf.lap("s14", tastaLap)
         // Tasta: while a word is being typed, show the common words it is the start of (bir -> birou), not only
         // look-alikes of the same length (bit, bid)
         if (!resultsArePredictions && isCorrectionEnabled)
             tastaPromoteCompletions(wordComposer, capitalizedTypedWord.dropLast(trailingSingleQuotesCount), suggestionsContainer,
                 hasAutoCorrection, ngramContext)
+        tastaLap = TastaPerf.lap("s15a-completions", tastaLap)
         tastaDropOldSpellings(typedWordString, suggestionsContainer)
+        tastaLap = TastaPerf.lap("s15b-oldspellings", tastaLap)
         val typedWordInfo = SuggestedWordInfo(typedWordString, "", SuggestedWordInfo.MAX_SCORE,
             SuggestedWordInfo.KIND_TYPED, typedWordFirstOccurrenceWordInfo?.sourceDict ?: Dictionary.DICTIONARY_USER_TYPED,
             SuggestedWordInfo.NOT_AN_INDEX , SuggestedWordInfo.NOT_A_CONFIDENCE)
@@ -321,6 +382,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             }
         }
         val isTypedWordValid = firstOccurrenceOfTypedWordInSuggestions > -1 || (!resultsArePredictions && !allowsToBeAutoCorrected)
+        TastaPerf.end("s15", tastaLap)
         return SuggestedWords(suggestionsList, suggestionResults.rawSuggestions, typedWordInfo,
             isTypedWordValid, hasAutoCorrection || correctToCapitalizedWord, false, inputStyle, sequenceNumber)
     }
@@ -639,7 +701,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         }
         val best = scores.maxByOrNull { it.value }?.key ?: return
         if (scores.any { it.key != best && scores.getValue(best) - it.value < TastaTune.predictionLanguageMargin }) return
-        val targets = TastaPairs.line(best, last)?.next?.take(12)?.map { it.first } ?: emptyList()
+        val targets = TastaPairs.line(best, last)?.top(12)?.map { it.first } ?: emptyList()
         val targetSet = targets.toHashSet()
         fun ofBest(s: SuggestedWordInfo) = !s.isEmoji && (s.sourceDict.mLocale?.language == best || s.word.lowercase() in targetSet)
         val front = ArrayList(suggestions.filter { ofBest(it) })
@@ -885,12 +947,25 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         if (typed.codePointCount(0, typed.length) < TastaTune.completionMinLetters) return
         val prefix = TastaText.strip(typed)
         val first = suggestions[0].word
+        var cT = TastaPerf.start()
         // in the language being typed; a word of the other language only when it is much more common (la -> lapte, not last)
         val language = mDictionaryFacilitator.preferredLocale?.language
-        fun frequency(w: String): Int {
+        // the same words are scored several times below: each lookup asks every dictionary, so remember the answers
+        val frequencies = HashMap<String, Int>()
+        var tFreq = 0L
+        var tPair = 0L
+        var tScore = 0L
+        fun frequency(w: String): Int = frequencies.getOrPut(w) {
+            val t0 = System.nanoTime()
             val byLanguage = mDictionaryFacilitator.getFrequencyByLanguage(w.lowercase()) + mDictionaryFacilitator.getFrequencyByLanguage(w)
             val here = if (language == null) null else byLanguage[language]
-            return here ?: ((byLanguage.values.maxOrNull() ?: -1) - if (language == null) 0 else TastaTune.completionOtherLanguagePenalty)
+            (here ?: ((byLanguage.values.maxOrNull() ?: -1) - if (language == null) 0 else TastaTune.completionOtherLanguagePenalty))
+                .also { tFreq += System.nanoTime() - t0 }
+        }
+        val pairFrequencies = HashMap<String, Int>()
+        fun pairFrequency(w: String): Int = pairFrequencies.getOrPut(w) {
+            val t0 = System.nanoTime()
+            tastaPairFrequency(ngramContext, w).also { tPair += System.nanoTime() - t0 }
         }
         // after a word, a completion the previous word predicts (a stored word pair) goes first (de ce, vreau să)
         val hasPrev = ngramContext.getNthPrevWord(1)?.isNotEmpty() == true && !ngramContext.isNthPrevWordBeginningOfSentence(1)
@@ -910,13 +985,15 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             if (context) for (language in contextLanguages) {
                 val line = TastaPairs.line(language, prev.lowercase()) ?: continue
                 var added = 0
-                for ((t, _) in line.next) {
-                    if (added >= TastaTune.completionFromPairs) break
-                    if (t.length <= typed.length || t[0] != prefix[0] && TastaText.strip(t.substring(0, 1)) != prefix.substring(0, 1)) continue
-                    if (!TastaText.strip(t).startsWith(prefix)) continue
-                    if (mDictionaryFacilitator.getFrequencyByLanguage(t).isEmpty()) continue // not a dictionary word
+                // followers starting with another plain letter are skipped without being read as words
+                line.forEachNext(prefix[0].takeIf { it.code < 0x80 }) { t, _ ->
+                    if (added >= TastaTune.completionFromPairs) return@forEachNext false
+                    if (t.length <= typed.length || t[0] != prefix[0] && TastaText.strip(t.substring(0, 1)) != prefix.substring(0, 1)) return@forEachNext true
+                    if (!TastaText.strip(t).startsWith(prefix)) return@forEachNext true
+                    if (mDictionaryFacilitator.getFrequencyByLanguage(t).isEmpty()) return@forEachNext true // not a dictionary word
                     if (t !in pairs) pairs[t] = -1
                     added++
+                    true
                 }
             }
             if (!context) for (locale in locales) {
@@ -953,9 +1030,11 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
                     return if (table >= 0) maxOf(ctx, table + TastaTune.completionPairBonus) else ctx
                 }
             }
-            val pair = maxOf(tastaPairFrequency(ngramContext, w), pairs[w] ?: -1, pairs[w.lowercase()] ?: -1)
+            val pair = maxOf(pairFrequency(w), pairs[w] ?: -1, pairs[w.lowercase()] ?: -1)
             return if (pair >= 0) maxOf(f, pair + TastaTune.completionPairBonus) else f - TastaTune.completionNoPairPenalty
         }
+        TastaPerf.end("c1-pairs", cT)
+        cT = TastaPerf.start()
         // words from the whole dictionary that start with what was typed, which the decoder may not have listed
         val fromIndex = ArrayList<SuggestedWordInfo>()
         val listed = suggestions.mapTo(HashSet()) { it.word.lowercase() }
@@ -979,13 +1058,18 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             fromIndex.add(SuggestedWordInfo(shown, "", 0, SuggestedWordInfo.KIND_COMPLETION, pairSource,
                 SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE))
         }
+        cT = TastaPerf.lap("c2-index", cT)
         val completions = (suggestions.drop(1) + fromIndex).filter { info ->
             val w = info.word
             !info.isEmoji && !info.isKindOf(SuggestedWordInfo.KIND_SHORTCUT) && w.length > typed.length
                 && !w.equals(first, ignoreCase = true) && ' ' !in w && TastaText.strip(w).startsWith(prefix)
-        }.filter { maxOf(frequency(it.word), tastaPairFrequency(ngramContext, it.word), pairs[it.word.lowercase()] ?: -1) >= TastaTune.completionMinFrequency }
-            .map { it to completionScore(it.word) }
+        }.filter { maxOf(frequency(it.word), pairFrequency(it.word), pairs[it.word.lowercase()] ?: -1) >= TastaTune.completionMinFrequency }
+            .map { val t0 = System.nanoTime(); (it to completionScore(it.word)).also { tScore += System.nanoTime() - t0 } }
             .sortedByDescending { it.second }
+        cT = TastaPerf.lap("c3-score", cT)
+        TastaPerf.end("c3a-freq", System.nanoTime() - tFreq)
+        TastaPerf.end("c3b-pairfreq", System.nanoTime() - tPair)
+        TastaPerf.end("c3c-score(incl a,b)", System.nanoTime() - tScore)
         if (completions.isEmpty()) return
         val seen = HashSet<String>()
         val queue = completions.filter { seen.add(it.first.word.lowercase()) }.toMutableList()
@@ -1134,6 +1218,41 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
     }
 
     /** see [TastaTune.swapOverDecoder]: the word to put first instead of the current correction, or null */
+    /**
+     * Tasta: [typed] is an unknown capitalized word one slip (two from five letters) from a single word of
+     * [TastaText.ENGLISH_CAPITALS] and no closer than the correction so far; null if none or no English dictionary.
+     */
+    private fun tastaCapitalWord(wordComposer: WordComposer, typed: String, suggestions: List<SuggestedWordInfo>,
+            hasAutoCorrection: Boolean): SuggestedWordInfo? {
+        if (!wordComposer.isComposingWord || wordComposer.isResumed || wordComposer.isBatchMode || wordComposer.hasDigits()) return null
+        if (typed.length < 4 || !typed[0].isUpperCase() || !typed.drop(1).all { it.isLetter() && it.isLowerCase() }) return null
+        if (ExcludedWords.isKeptAsTyped(typed)) return null
+        if ("en" !in mDictionaryFacilitator.languages) return null
+        if (mDictionaryFacilitator.getMainDictFrequency(typed) >= 0 || mDictionaryFacilitator.getMainDictFrequency(typed.lowercase()) >= 0) return null
+        // the same letters with diacritics are a word (Franta -> Franța): Romanian, not a typo
+        if (suggestions.any { !it.isEmoji && TastaText.isDiacriticVariant(typed, it.word) }) return null
+        val limit = if (typed.length >= 5) 2 else 1
+        var best: String? = null
+        var bestDistance = Int.MAX_VALUE
+        var ties = 0
+        for (w in TastaText.ENGLISH_CAPITALS) {
+            val d = TastaText.nearMissDistance(typed, w)
+            if (d > limit) continue
+            if (d < bestDistance) { best = w; bestDistance = d; ties = 0 } else if (d == bestDistance) ties++
+        }
+        val word = best ?: return null
+        if (ties > 0 || mDictionaryFacilitator.getMainDictFrequency(word) < 0) return null
+        if (hasAutoCorrection) {
+            val current = suggestions.firstOrNull() ?: return null
+            if (current.word == word) return null
+            // a closer correction stays (only names give way: Mandy for Mnday is two slips, Monday one)
+            if (TastaText.nearMissDistance(typed, current.word) < bestDistance) return null
+        }
+        val source = suggestions.firstOrNull { it.sourceDict.mDictType == Dictionary.TYPE_MAIN }?.sourceDict ?: return null
+        return suggestions.firstOrNull { it.word == word } ?: SuggestedWordInfo(word, "", suggestions.first().score,
+            SuggestedWordInfo.KIND_CORRECTION, source, SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE)
+    }
+
     private fun tastaSwapOverCorrection(wordComposer: WordComposer, typed: String, suggestions: List<SuggestedWordInfo>): SuggestedWordInfo? {
         if (!wordComposer.isComposingWord || wordComposer.isResumed || wordComposer.isBatchMode || wordComposer.hasDigits()) return null
         if (typed.length < 3 || typed.any { !it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
@@ -1240,13 +1359,17 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
 
     private fun tastaDoubledLetter(wordComposer: WordComposer, typed: String, suggestions: List<SuggestedWordInfo>): SuggestedWordInfo? {
         if (!wordComposer.isComposingWord || wordComposer.isResumed || wordComposer.isBatchMode || wordComposer.hasDigits()) return null
-        if (typed.length !in 2..TastaRank.DOUBLED_MAX_LENGTH || !typed.all { it.isLetter() }) return null
+        // a capital tapped twice before an apostrophe word (LLet's, II'd) is a double tap too
+        val doubledCapitalApostrophe = TastaTune.doubledCapitalApostrophe && typed.length in 3..8 && typed[0].isUpperCase()
+            && typed[0] == typed[1] && typed.any { it == '\'' || it == '\u2019' } && typed.all { it.isLetter() || it == '\'' || it == '\u2019' }
+        if (!doubledCapitalApostrophe && (typed.length !in 2..TastaRank.DOUBLED_MAX_LENGTH || !typed.all { it.isLetter() })) return null
         if (ExcludedWords.isKeptAsTyped(typed)) return null
         fun frequency(w: String) = maxOf(mDictionaryFacilitator.getMainDictFrequency(w.lowercase()),
             mDictionaryFacilitator.getMainDictFrequency(w.lowercase().replaceFirstChar { it.uppercaseChar() }), mDictionaryFacilitator.getMainDictFrequency(w))
         val typedFrequency = frequency(typed)
         for (i in 1 until typed.length) {
             if (!typed[i].equals(typed[i - 1], ignoreCase = true)) continue
+            if (doubledCapitalApostrophe && i != 1) continue
             val collapsed = typed.removeRange(i, i + 1)
             // the word without the doubled letter, or its forms with diacritics or a hyphen (MMiam -> Mi-am, saa -> să):
             // the most common one wins, the plain word on a tie
@@ -1341,6 +1464,37 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             if (info.score > limit) return -1
         }
         return best
+    }
+
+    /**
+     * Tasta: [typed] is not a word, and its letters make a common word in another order (TastaAnagrams); [current] is
+     * the autocorrection so far (null: none). Returns the word, capitalized like [typed], or null.
+     */
+    private fun tastaAnagram(wordComposer: WordComposer, typed: String, current: String?): String? {
+        if (!TastaTune.anagrams || !wordComposer.isComposingWord || wordComposer.isResumed || wordComposer.isBatchMode
+            || wordComposer.hasDigits()) return null
+        if (typed.length < 4 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }
+            || ExcludedWords.isKeptAsTyped(typed)) return null
+        if (maxOf(mDictionaryFacilitator.getMainDictFrequency(typed.lowercase()), mDictionaryFacilitator.getMainDictFrequency(typed)) >= 0) return null
+        val languages = mDictionaryFacilitator.getLanguages()
+        languages.forEach { TastaAnagrams.prepare(it); TastaPairs.prepare(it) }
+        val found = TastaAnagrams.lookup(languages, typed) ?: return null
+        // longer words: fewer real words share the letters, so a rarer word is still a safe pick (asipomstun -> assumption)
+        val minCount = when { typed.length <= 5 -> TastaTune.anagramMinCount; typed.length == 6 -> TastaTune.anagramMinCount6
+            else -> TastaTune.anagramMinCountLong }
+        if (found.count < minCount || found.count < TastaTune.anagramRatio * found.second) return null
+        if (found.word.equals(typed, ignoreCase = true) || mDictionaryFacilitator.getMainDictFrequency(found.word) < 0) return null
+        if (current != null) {
+            if (current.equals(found.word, ignoreCase = true)) return null
+            // the decoder already put the same letters in order (daliect -> dialect)
+            if (TastaAnagrams.key(current) == TastaAnagrams.key(typed)) return null
+            // one slip from the decoder's word (knnow -> know, wste -> este): only a far more common word wins (foater -> foarte)
+            if (TastaText.nearMissDistance(typed, current) <= 1) {
+                val currentCount = languages.maxOf { TastaPairs.count(it, current) }
+                if (found.count < TastaTune.anagramOverNear * maxOf(currentCount, 1L)) return null
+            }
+        }
+        return if (typed[0].isUpperCase()) found.word.replaceFirstChar { it.uppercaseChar() } else found.word
     }
 
     /**

@@ -22,7 +22,9 @@
 #include <vector>
 
 #include "defines.h"
+#include "dictionary/interface/dictionary_structure_with_buffer_policy.h"
 #include "dictionary/property/unigram_property.h"
+#include "dictionary/property/word_attributes.h"
 #include "dictionary/property/ngram_context.h"
 #include "dictionary/property/word_property.h"
 #include "dictionary/structure/dictionary_structure_with_buffer_policy_factory.h"
@@ -323,6 +325,71 @@ static jint latinime_BinaryDictionary_getNextWord(JNIEnv *env, jclass clazz,
     JniDataUtils::putBooleanToArray(env, outIsBeginningOfSentence, 0 /* index */,
             isBeginningOfSentence);
     return nextToken;
+}
+
+// Tasta: a word's probability and flags without its n-grams (getWordProperty reads every n-gram of the word, which
+// makes walking a whole dictionary take minutes). outInfo: probability, isNotAWord, isPossiblyOffensive.
+static void latinime_BinaryDictionary_getWordAttributes(JNIEnv *env, jclass clazz, jlong dict,
+        jintArray word, jintArray outInfo) {
+    Dictionary *dictionary = reinterpret_cast<Dictionary *>(dict);
+    if (!dictionary) return;
+    const jsize wordLength = env->GetArrayLength(word);
+    if (wordLength > MAX_WORD_LENGTH) return;
+    int wordCodePoints[MAX_WORD_LENGTH];
+    env->GetIntArrayRegion(word, 0, wordLength, wordCodePoints);
+    const DictionaryStructureWithBufferPolicy *const policy = dictionary->getDictionaryStructurePolicy();
+    const int wordId = policy->getWordId(CodePointArrayView(wordCodePoints, wordLength),
+            false /* forceLowerCaseSearch */);
+    jint info[3] = { NOT_A_PROBABILITY, 0, 0 };
+    if (wordId != NOT_A_WORD_ID) {
+        const WordAttributes attributes = policy->getWordAttributesInContext(WordIdArrayView(), wordId,
+                nullptr /* multiBigramMap */);
+        info[0] = attributes.getProbability();
+        info[1] = attributes.isNotAWord() ? 1 : 0;
+        info[2] = attributes.isPossiblyOffensive() ? 1 : 0;
+    }
+    env->SetIntArrayRegion(outInfo, 0, 3, info);
+}
+
+// Tasta: the words of a dictionary (not "not a word", probability above 0) in one walk. With minProbability >= 0,
+// the words with at least that probability, packed: per word [probability | possiblyOffensive << 8 |
+// codePointCount << 16] followed by its code points. With minProbability < 0, the number of words per probability
+// (256 counts). Null if the dictionary format cannot do it.
+namespace {
+class TastaWordCollector : public DictionaryStructureWithBufferPolicy::TastaWordVisitor {
+ public:
+    explicit TastaWordCollector(const int minProbability)
+            : mMinProbability(minProbability), mHistogram(256, 0), mOut() {}
+    void visit(const int *const codePoints, const int codePointCount, const int probability,
+            const bool isNotAWord, const bool isPossiblyOffensive) {
+        if (isNotAWord || probability <= 0 || codePointCount <= 0) return;
+        if (mMinProbability < 0) {
+            mHistogram[probability > 255 ? 255 : probability] += 1;
+            return;
+        }
+        if (probability < mMinProbability) return;
+        mOut.push_back((probability & 0xFF) | ((isPossiblyOffensive ? 1 : 0) << 8) | (codePointCount << 16));
+        mOut.insert(mOut.end(), codePoints, codePoints + codePointCount);
+    }
+    const std::vector<int> &result() const { return mMinProbability < 0 ? mHistogram : mOut; }
+ private:
+    const int mMinProbability;
+    std::vector<int> mHistogram;
+    std::vector<int> mOut;
+};
+} // namespace
+
+static jintArray latinime_BinaryDictionary_getAllWords(JNIEnv *env, jclass clazz, jlong dict,
+        jint minProbability) {
+    Dictionary *dictionary = reinterpret_cast<Dictionary *>(dict);
+    if (!dictionary) return nullptr;
+    TastaWordCollector collector(minProbability);
+    if (!dictionary->getDictionaryStructurePolicy()->tastaVisitAllWords(&collector)) return nullptr;
+    const std::vector<int> &values = collector.result();
+    jintArray result = env->NewIntArray(static_cast<jsize>(values.size()));
+    if (!result) return nullptr;
+    env->SetIntArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+    return result;
 }
 
 static void latinime_BinaryDictionary_getWordProperty(JNIEnv *env, jclass clazz,
@@ -661,6 +728,16 @@ static const JNINativeMethod sMethods[] = {
         const_cast<char *>("getSuggestionsNative"),
         const_cast<char *>("(JJJ[I[I[I[I[II[I[[I[ZI[I[I[I[I[I[I[F)V"),
         reinterpret_cast<void *>(latinime_BinaryDictionary_getSuggestions)
+    },
+    {
+        const_cast<char *>("getAllWordsNative"),
+        const_cast<char *>("(JI)[I"),
+        reinterpret_cast<void *>(latinime_BinaryDictionary_getAllWords)
+    },
+    {
+        const_cast<char *>("getWordAttributesNative"),
+        const_cast<char *>("(J[I[I)V"),
+        reinterpret_cast<void *>(latinime_BinaryDictionary_getWordAttributes)
     },
     {
         const_cast<char *>("getProbabilityNative"),

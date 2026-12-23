@@ -109,8 +109,12 @@ object ExcludedWords {
         "pls", "plz", "thx", "thnx", "ty", "tysm", "idk", "idc", "lol", "lmao", "lmfao", "omg", "btw", "brb", "tbh",
         "imo", "imho", "lmk", "rn", "tho", "ppl", "bc", "cuz", "ur", "np", "nvm", "smh", "fyi", "asap", "irl", "ikr",
         "wyd", "hbu", "wbu", "ofc", "gg", "gn", "jk", "ily", "ttyl", "afaik",
+        "smth", "sth", "stfu", "sybau", "ffs", "wtf", "wth", "ngl", "fr", "frfr", "istg", "tf", "smth", "af", "bruh", "ong",
+        "wp", "afk", "dm", "dms", "pov", "fomo", "goat", "imo", "lmk", "tmrw", "tmr", "rly", "sry", "srsly", "ofc", "ig",
         // Romanian: mersi, pentru, de ce, trebuie, ce faci, nimic, bine, salut, pupici, frate
-        "ms", "mrs", "pt", "dc", "tb", "cf", "nmk", "bn", "sal", "pp", "pwp", "frt")
+        "ms", "mrs", "pt", "dc", "tb", "cf", "nmk", "bn", "sal", "pp", "pwp", "frt",
+        // Romanian slang: dracu, pula mea, nu știu, ceva, după, vorbim, dacă, nimic, bravo, cineva, tre(buie), mama
+        "drq", "plm", "pzd", "nush", "nuș", "cv", "dp", "vb", "vb", "dk", "nmc", "bv", "cnv", "tre", "msj", "nb", "mna", "bnn")
 
     fun all(): Map<String, Entry> = excluded.toSortedMap()
 

@@ -146,6 +146,8 @@ class PatriciaTriePolicy : public DictionaryStructureWithBufferPolicy {
     int getNextWordAndNextToken(const int token, int *const outCodePoints,
             int *const outCodePointCount);
 
+    bool tastaVisitAllWords(TastaWordVisitor *const visitor) const;
+
     bool isCorrupted() const {
         return mIsCorrupted;
     }
@@ -158,6 +160,8 @@ class PatriciaTriePolicy : public DictionaryStructureWithBufferPolicy {
     const ReadOnlyByteArrayView mBuffer;
     const BigramListPolicy mBigramListPolicy;
     const ShortcutListPolicy mShortcutListPolicy;
+    bool tastaVisitPtNodeArray(const int ptNodeArrayPos, int *const codePoints, const int depth,
+            const int level, TastaWordVisitor *const visitor) const;
     const Ver2ParticiaTrieNodeReader mPtNodeReader;
     const Ver2PtNodeArrayReader mPtNodeArrayReader;
     std::vector<int> mTerminalPtNodePositionsForIteratingWords;

@@ -82,7 +82,11 @@
     <string name="tasta_gif_fallback_link">Trimite linkul GIF-ului</string>
     <string name="tasta_gif_fallback_clipboard">Copiază GIF-ul, ca să-l poți lipi</string>
     <string name="tasta_update_auto">Actualizare automată</string>
-    <string name="tasta_update_auto_summary">Verifică GitHub pe Wi-Fi și instalează versiunile noi cât timp tastatura e închisă</string>
+    <string name="tasta_update_auto_summary">Verifică GitHub pe Wi-Fi și instalează versiunile noi cât timp tastatura e închisă. Aceste actualizări nu trec prin verificările unui magazin de aplicații</string>
+    <string name="tasta_update_ask_title">Actualizezi automat?</string>
+    <string name="tasta_update_ask_message">BeciuBoard poate descărca versiunile noi de pe pagina lui de GitHub (github.com/Beciu/BeciuBoard), doar pe Wi-Fi. Le instalează cât timp tastatura e închisă.\n\nAceste actualizări nu trec prin verificările unui magazin de aplicații, de exemplu F-Droid sau IzzyOnDroid. Poți schimba alegerea oricând din Setări → Despre.</string>
+    <string name="tasta_update_ask_no">Nu acum</string>
+    <string name="tasta_update_ask_yes">Pornește</string>
     <string name="tasta_update_check">Caută actualizări</string>
     <string name="tasta_update_checking">Caut actualizări…</string>
     <string name="tasta_update_none">Ai cea mai nouă versiune</string>

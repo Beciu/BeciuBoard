@@ -150,6 +150,8 @@ public final class Constants {
     public static final int MAX_CHARACTERS_FOR_RECAPITALIZATION = 1024 * 100;
 
     public static final int GET_SUGGESTED_WORDS_TIMEOUT = BuildConfig.DEBUG ? 500 : 200; // debug build is slow, and timeout is annoying for testing
+    // Tasta: how long to wait for the last letter's suggestions before committing an autocorrection
+    public static final int COMMIT_SUGGESTED_WORDS_TIMEOUT = BuildConfig.DEBUG ? 3000 : 1000;
     // How many continuous deletes at which to start deleting at a higher speed.
     public static final int DELETE_ACCELERATE_AT = 20;
 

@@ -81,7 +81,11 @@
     <string name="tasta_gif_fallback_link">Send the GIF\'s link</string>
     <string name="tasta_gif_fallback_clipboard">Copy the GIF, so you can paste it</string>
     <string name="tasta_update_auto">Update automatically</string>
-    <string name="tasta_update_auto_summary">Checks GitHub on Wi-Fi and installs new versions while the keyboard is closed</string>
+    <string name="tasta_update_auto_summary">Checks GitHub on Wi-Fi and installs new versions while the keyboard is closed. These updates skip the checks of any app store</string>
+    <string name="tasta_update_ask_title">Update automatically?</string>
+    <string name="tasta_update_ask_message">BeciuBoard can download new versions from its GitHub page (github.com/Beciu/BeciuBoard) on Wi-Fi and install them while the keyboard is closed.\n\nThese updates do not go through the checks of an app store such as F-Droid or IzzyOnDroid. You can change this later in Settings → About.</string>
+    <string name="tasta_update_ask_no">Not now</string>
+    <string name="tasta_update_ask_yes">Turn on</string>
     <string name="tasta_update_check">Check for updates</string>
     <string name="tasta_update_checking">Checking for updates…</string>
     <string name="tasta_update_none">You have the latest version</string>

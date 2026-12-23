@@ -79,10 +79,23 @@ public final class WordComposer {
         return new WordComposer(this);
     }
 
-    @SuppressWarnings("CopyConstructorMissesField")
+    /** Tasta: a copy with its own touch points, safe to read on another thread while typing goes on */
+    public WordComposer tastaSnapshot() {
+        return new WordComposer(this, true);
+    }
+
     private WordComposer(WordComposer other) {
+        this(other, false);
+    }
+
+    @SuppressWarnings("CopyConstructorMissesField")
+    private WordComposer(WordComposer other, boolean ownPointers) {
         mEvents = null;
-        mInputPointers = other.mInputPointers; // ideally we would have an actual copy, but for current use it should be ok
+        if (ownPointers) {
+            mInputPointers = new InputPointers(MAX_WORD_LENGTH);
+            mInputPointers.copy(other.mInputPointers);
+        } else
+            mInputPointers = other.mInputPointers; // ideally we would have an actual copy, but for current use it should be ok
         mAutoCorrection = other.mAutoCorrection;
         mIsResumed = other.mIsResumed;
         mIsBatchMode = other.mIsBatchMode;
