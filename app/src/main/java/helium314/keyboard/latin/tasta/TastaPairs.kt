@@ -14,7 +14,7 @@ import kotlin.math.ln
  * first; the first line ("\u0001<TAB>total") holds the number of words counted. See [TastaMappedTable].
  */
 object TastaPairs {
-    private val table = TastaMappedTable("pairs")
+    private val table = TastaMappedTable("pairs", indexLines = true) // lines of up to 130 KB
     @Volatile private var appContext: Context? = null
     private val totals = ConcurrentHashMap<String, Double>()
     /** how much the pair count of a word weighs against the overall frequency of the next one */
@@ -246,6 +246,22 @@ object TastaPairs {
             val l = line(language, prev) ?: return@mapNotNull ln(p) + weight
             ln(((l.countOf(w) ?: 0) + SMOOTHING * p) / (l.count + SMOOTHING)) + weight
         }.maxOrNull()
+    }
+
+    /** the [languages] where [word] is over [TastaTune.sharedWordRatio] times rarer than in the one where it is most common */
+    fun rareLanguages(languages: Collection<String>, word: String): Set<String> {
+        if (TastaTune.sharedWordRatio <= 0 || !languages.all { isReady(it) }) return emptySet()
+        val shares = languages.associateWith { count(it, word) / (total(it) ?: return emptySet()) }
+        val most = shares.values.maxOrNull() ?: return emptySet()
+        return shares.filterValues { it * TastaTune.sharedWordRatio < most }.keys
+    }
+
+    /** the one of [languages] where [word] is over [TastaTune.tieWordRatio] times more common than in any other, or null */
+    fun clearLanguage(languages: Collection<String>, word: String): String? {
+        if (TastaTune.tieWordRatio <= 0 || !languages.all { isReady(it) }) return null
+        val shares = languages.distinct().map { it to count(it, word) / (total(it) ?: return null) }.sortedByDescending { it.second }
+        val best = shares.firstOrNull()?.takeIf { it.second > 0 } ?: return null
+        return if (shares.drop(1).all { it.second * TastaTune.tieWordRatio < best.second }) best.first else null
     }
 
     /** the language of [languages] where [word] is most common for its size, or null if none has it */

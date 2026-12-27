@@ -230,6 +230,7 @@ public class LatinIME extends InputMethodService implements
                             msg.arg2 /* remainingTries */, this /* handler */)) {
                         // If we were able to reset the caches, then we can reload the keyboard.
                         // Otherwise, we'll do it when we can.
+                        latinIme.mKeyboardSwitcher.onReloadWhileTyping();
                         latinIme.mKeyboardSwitcher.reloadMainKeyboard();
                     }
                     break;
@@ -814,6 +815,7 @@ public class LatinIME extends InputMethodService implements
         });
         helium314.keyboard.latin.tasta.TastaFinalA.init(this);
         helium314.keyboard.latin.tasta.TastaPairs.init(this);
+        helium314.keyboard.latin.tasta.TastaStarts.init(this);
         helium314.keyboard.latin.tasta.TastaAnagrams.init(this);
         helium314.keyboard.latin.tasta.TastaNextWords.prepare(mDictionaryFacilitator.getMainLocale().getLanguage());
         if (!JniUtils.sHaveGestureLib && Settings.getValues().mGestureInputEnabled)
@@ -935,7 +937,7 @@ public class LatinIME extends InputMethodService implements
         } else if (restarting) {
             // TODO: Come up with a more comprehensive way to reset the keyboard layout when
             // a keyboard layout set doesn't get reloaded in this method.
-            mKeyboardSwitcher.resetKeyboardStateToAlphabet();
+            mKeyboardSwitcher.onRestartInput();
             // In apps like Talk, we come here when the text is sent and the field gets emptied and
             // we need to re-evaluate the shift state, but not the whole layout which would be
             // disruptive.
@@ -1491,6 +1493,7 @@ public class LatinIME extends InputMethodService implements
         loadSettings();
         if (mKeyboardSwitcher.getMainKeyboardView() != null) {
             // Reload keyboard because the current language has been changed.
+            mKeyboardSwitcher.onReloadWhileTyping();
             mKeyboardSwitcher.reloadMainKeyboard();
         }
     }

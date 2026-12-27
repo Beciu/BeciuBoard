@@ -49,7 +49,9 @@ public final class NgramContextUtils {
     public static NgramContext getNgramContextFromNthPreviousWord(final CharSequence prev,
             final SpacingAndPunctuations spacingAndPunctuations, final int n) {
         if (prev == null) return NgramContext.EMPTY_PREV_WORDS_INFO;
-        final String[] lines = NEWLINE_REGEX.split(prev);
+        // Tasta: with the limit, a line break at the end counts: a new line starts a sentence (before, the strip went on
+        // from the last word of the line above: "game" + new line -> Is, Plan, Of)
+        final String[] lines = NEWLINE_REGEX.split(prev, helium314.keyboard.latin.tasta.TastaTune.newLineStartsSentence ? -1 : 0);
         if (lines.length == 0) {
             return new NgramContext(WordInfo.BEGINNING_OF_SENTENCE_WORD_INFO);
         }

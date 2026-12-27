@@ -111,30 +111,37 @@ object TastaPrevFix {
      * beats what was typed by [TastaTune.realWordMargin]. A slip is rare, so the evidence must be strong.
      * Names (a capital typed in the middle of a sentence) are never touched. Null to leave the word.
      */
+    private fun rwTrace(typed: String, msg: () -> String) {
+        if (TastaTune.traceWords.isNotEmpty() && typed.lowercase() in TastaTune.traceWords.split('|'))
+            android.util.Log.i("TastaPrevFix", "rwtrace $typed: ${msg()}")
+    }
+    private fun rwNo(why: String, typed: String): String? { rwTrace(typed) { "no at $why" }; return null }
+
     private fun realWord(dictionaries: DictionaryFacilitator, head: String, prev: Committed, nextWord: String?): String? {
         // a word left as typed, or respelled by the keyboard (ti -> ți, saud -> s-aud: maybe "to", "said" was meant)
-        if (!TastaTune.realWord || !prev.decided || prev.word != prev.typed && !prev.respelled) return null
+        rwTrace(prev.typed) { "enter word=${prev.word} decided=${prev.decided} next=$nextWord" }
+        if (!TastaTune.realWord || !prev.decided || prev.word != prev.typed && !prev.respelled) return rwNo("1", prev.typed)
         val typed = prev.typed
-        if (typed.length < 2 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
-        if (nextWord != null && !nextWord.all { it.isLetter() || it == '\'' || it == '\u2019' || it == '-' }) return null
+        if (typed.length < 2 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return rwNo("2", prev.typed)
+        if (nextWord != null && !nextWord.all { it.isLetter() || it == '\'' || it == '\u2019' || it == '-' }) return rwNo("3", prev.typed)
         val trimmed = head.trimEnd()
         // a new line starts a new sentence too (a list, a message typed line by line)
         val newLine = '\n' in head.substring(trimmed.length)
         val sentenceStart = trimmed.isEmpty() || trimmed.last() in ".!?" || newLine
-        if (typed[0].isUpperCase() && !sentenceStart) return null
+        if (typed[0].isUpperCase() && !sentenceStart) return rwNo("4", prev.typed)
         val languages = dictionaries.languages
         languages.forEach { TastaPairs.prepare(it); TastaCompletions.prepare(java.util.Locale.forLanguageTag(it)) }
-        if (languages.isEmpty() || languages.any { !TastaPairs.isReady(it) }) return null
+        if (languages.isEmpty() || languages.any { !TastaPairs.isReady(it) }) return rwNo("5", prev.typed)
         // what was typed must be a word the table knows: an unknown word is for autocorrect, not for this
-        if (!prev.respelled && languages.all { TastaPairs.count(it, typed) <= 0 }) return null
+        if (!prev.respelled && languages.all { TastaPairs.count(it, typed) <= 0 }) return rwNo("6", prev.typed)
         val left = if (!newLine && trimmed.isNotEmpty() && trimmed.last().isLetter())
             trimmed.split(' ', '\n', '\t').last().trim('"', '(', '\'').lowercase().ifEmpty { null } else null
         val next = nextWord?.lowercase()
         // at the end of a sentence only the word before speaks, so there must be one, and the new word must be of
         // its language (biletul de retur. stays: "de" is Romanian, "return" is not)
         val leftLanguage = if (next != null) null else {
-            if (left == null) return null
-            TastaPairs.mainLanguage(languages, left) ?: return null
+            if (left == null) return rwNo("7", prev.typed)
+            TastaPairs.mainLanguage(languages, left) ?: return rwNo("8", prev.typed)
         }
         fun score(w: String): Double? {
             val a = TastaPairs.bestLogProbability(languages, left, w) ?: return null
@@ -144,10 +151,15 @@ object TastaPrevFix {
         }
         // what was typed, or one of its respellings that a later step may pick (Nu mia zis: mi-a, not mai)
         val now = (prev.variants.mapNotNull { score(it.lowercase()) } + listOfNotNull(score(typed.lowercase()), score(prev.word.lowercase()))).maxOrNull()
-            ?: return null
+            ?: return rwNo("11", prev.typed)
         // a typed word of the left word's language stays in that language (de retur e: not "return")
         val leftMain = left?.let { TastaPairs.mainLanguage(languages, it) }
         val typedFitsLeft = leftMain != null && TastaPairs.mainLanguage(languages, typed.lowercase()) == leftMain
+        // what was typed never follows the word before nor precedes the word after (want yo on): weaker evidence is enough
+        // for a word that does both (you)
+        fun pairs(a: String, b: String) = languages.maxOf { TastaPairs.pairCount(it, a, b) }
+        val unseen = TastaTune.realWordUnseenMargin < TastaTune.realWordMargin && left != null && next != null
+            && pairs(left, typed.lowercase()) == 0L && pairs(typed.lowercase(), next) == 0L
         var best: String? = null
         var bestScore = 0.0
         for (c in TastaTwoSlips.oneSlip(typed, languages)) {
@@ -174,14 +186,105 @@ object TastaPrevFix {
                 && (next == null || TastaPairs.mainLanguage(languages, next) == leftMain)
             if (!crossLanguage && minOf(languages.maxOf { TastaPairs.count(it, typed) }, languages.maxOf { TastaPairs.count(it, c) }) >= COMMON_WORD_COUNT) continue
             val s = score(c.lowercase()) ?: continue
+            rwTrace(prev.typed) { "cand $c ${"%.2f".format(s)} vs now ${"%.2f".format(now)} cross=$crossLanguage" }
             // both neighbours of the other language: weaker evidence is enough (She și a -> is, used ți doing -> to)
             if (crossLanguage && s <= now + TastaTune.realWordCrossMargin) continue
-            if (!crossLanguage && s <= now + TastaTune.realWordMargin) continue
+            val margin = if (unseen && pairs(left!!, lc) > 0 && pairs(lc, next!!) > 0) TastaTune.realWordUnseenMargin else TastaTune.realWordMargin
+            if (!crossLanguage && s <= now + margin) continue
             if (best == null || s > bestScore) { best = c; bestScore = s }
         }
         val w = best ?: return null
+        // everything that speaks for each word, in one score, must not be against the change
+        if (TastaTune.realWordVeto) {
+            val asIs = (prev.variants + typed + prev.word).mapNotNull {
+                TastaChannel.realWordScore(typed, it.lowercase(), true, languages, left, next) }.maxOrNull()
+            val changed = TastaChannel.realWordScore(typed, w.lowercase(), false, languages, left, next)
+            if (asIs != null && changed != null && changed < asIs) return rwNo("veto $w", prev.typed)
+        }
         if (helium314.keyboard.latin.BuildConfig.DEBUG)
             android.util.Log.i("TastaPrevFix", "realWord $left [$typed -> $w] $next: ${"%.2f".format(now)} -> ${"%.2f".format(bestScore)}")
+        return if (typed[0].isUpperCase()) w.replaceFirstChar { it.uppercaseChar() } else w
+    }
+
+    /**
+     * A hyphen the keyboard added ([shown], not typed) that fits the words around it worse than the same letters without
+     * one ([TastaChannel.spellingScore]): Il voi -> Îl, not I-l; că tie îți -> ție, not ți-e; No baseball -> No, not N-o.
+     * The forms of [SHORT_FORMS] (s-a, mi-a) have their own rule. Null to leave it.
+     */
+    private fun addedHyphen(dictionaries: DictionaryFacilitator, head: String, prev: Committed, shown: String, nextWord: String?): String? {
+        if (!TastaTune.addedHyphen || !prev.decided || '-' !in shown || '-' in prev.typed || !prev.typed.all { it.isLetter() }) return null
+        if (Suggest.typesDiacritics() || !TastaText.isSpellingVariant(prev.typed, shown) || bare(shown.lowercase()) in SHORT_FORMS) return null
+        if (nextWord != null && !nextWord.all { it.isLetter() || it == '\'' || it == '\u2019' || it == '-' }) return null
+        val languages = dictionaries.languages
+        if (languages.isEmpty() || languages.any { !TastaPairs.isReady(it) }) return null
+        // laptopul, weekendul are written both ways: the one typed stays
+        if (TastaTune.keepJoinedArticle && shown.replace("-", "").equals(prev.typed, ignoreCase = true) && shown.substringAfterLast('-').lowercase() in ARTICLES) {
+            val joined = TastaPairs.count(RO, prev.typed.lowercase())
+            if (joined >= TastaTune.keepJoinedCount && joined * 2 >= TastaPairs.count(RO, shown.lowercase())) return prev.typed
+        }
+        val trimmed = head.trimEnd()
+        val left = if ('\n' !in head.substring(trimmed.length) && trimmed.isNotEmpty() && trimmed.last().isLetter())
+            trimmed.split(' ', '\n', '\t').last().trim('"', '(', '\'').lowercase().ifEmpty { null } else null
+        val next = nextWord?.lowercase()
+        val typed = prev.typed.lowercase()
+        val others = LinkedHashSet<String>()
+        for (w in prev.variants + prev.word + typed) others.add(w.lowercase())
+        val key = bare(typed)
+        for (language in languages) {
+            TastaCompletions.prepare(java.util.Locale.forLanguageTag(language))
+            TastaCompletions.exact(language, key)?.let { others.add(it.first.lowercase()) }
+        }
+        val now = TastaChannel.spellingScore(shown.lowercase(), true, false, languages, left, next) ?: return null
+        var best: String? = null
+        var bestScore = now + TastaTune.addedHyphenMargin
+        for (w in others) {
+            if ('-' in w || isMisspelt(w) || languages.maxOf { TastaPairs.count(it, w) } < TastaTune.addedHyphenCount) continue
+            val score = TastaChannel.spellingScore(w, false, w == typed, languages, left, next) ?: continue
+            rwTrace(prev.typed) { "hyphen $w ${"%.2f".format(score)} vs $shown ${"%.2f".format(now)}" }
+            if (score > bestScore) { best = w; bestScore = score }
+        }
+        val w = best ?: return null
+        if (helium314.keyboard.latin.BuildConfig.DEBUG)
+            android.util.Log.i("TastaPrevFix", "addedHyphen $left [$typed: $shown -> $w] $next: ${"%.2f".format(now)} -> ${"%.2f".format(bestScore)}")
+        return if (shown[0].isUpperCase()) w.replaceFirstChar { it.uppercaseChar() } else w
+    }
+
+    /**
+     * When no other rule changes the word: every word one slip away against what was typed and its other spellings (mia:
+     * mi-a), with everything that speaks for each in one score ([TastaChannel.realWordScore]: the cta upset -> cat).
+     */
+    private fun realWordByModel(dictionaries: DictionaryFacilitator, head: String, prev: Committed, nextWord: String?): String? {
+        if (!TastaTune.realWordModel || !prev.decided || prev.word != prev.typed && !prev.respelled) return null
+        val typed = prev.typed
+        if (typed.length < 2 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
+        if (nextWord != null && !nextWord.all { it.isLetter() || it == '\'' || it == '\u2019' || it == '-' }) return null
+        val trimmed = head.trimEnd()
+        val newLine = '\n' in head.substring(trimmed.length)
+        if (typed[0].isUpperCase() && !(trimmed.isEmpty() || trimmed.last() in ".!?" || newLine)) return null // a name
+        val languages = dictionaries.languages
+        if (languages.isEmpty() || languages.any { !TastaPairs.isReady(it) }) return null
+        // an unknown word is for autocorrect
+        if (!prev.respelled && languages.all { TastaPairs.count(it, typed) <= 0 }) return null
+        val left = if (!newLine && trimmed.isNotEmpty() && trimmed.last().isLetter())
+            trimmed.split(' ', '\n', '\t').last().trim('"', '(', '\'').lowercase().ifEmpty { null } else null
+        val next = nextWord?.lowercase()
+        // with no next word there must be one before, and the new word must be of its language (de retur: not return)
+        val leftLanguage = if (next != null) null else TastaPairs.mainLanguage(languages, left ?: return null) ?: return null
+        val now = (prev.variants + typed + prev.word).mapNotNull {
+            TastaChannel.realWordScore(typed, it.lowercase(), true, languages, left, next) }.maxOrNull() ?: return null
+        var best: String? = null
+        var bestScore = now + TastaTune.realWordModelMargin
+        for (c in TastaTwoSlips.oneSlip(typed, languages)) {
+            if (c.equals(typed, ignoreCase = true) || c.equals(prev.word, ignoreCase = true) || !c.all { it.isLetter() }) continue
+            if (languages.maxOf { TastaPairs.count(it, c) } < TastaTune.realWordModelCount) continue
+            if (leftLanguage != null && TastaPairs.mainLanguage(languages, c) != leftLanguage) continue
+            val score = TastaChannel.realWordScore(typed, c, false, languages, left, next) ?: continue
+            rwTrace(prev.typed) { "model $c ${"%.2f".format(score)} vs now ${"%.2f".format(now)}" }
+            if (score > bestScore) { best = c; bestScore = score }
+        }
+        val w = best ?: return null
+        if (helium314.keyboard.latin.BuildConfig.DEBUG)
+            android.util.Log.i("TastaPrevFix", "realWordByModel $left [$typed -> $w] $next: ${"%.2f".format(now)} -> ${"%.2f".format(bestScore)}")
         return if (typed[0].isUpperCase()) w.replaceFirstChar { it.uppercaseChar() } else w
     }
 
@@ -196,7 +299,9 @@ object TastaPrevFix {
         if (!text.endsWith(current.word)) return null
         val head = text.substring(0, text.length - current.word.length)
         if (head.isNotEmpty() && !head.last().isWhitespace()) return null
-        val replacement = realWord(dictionaries, head, current, null) ?: finalA(dictionaries, head, current, null) ?: return null
+        val replacement = realWord(dictionaries, head, current, null) ?: finalA(dictionaries, head, current, null)
+            ?: addedHyphen(dictionaries, head, current, current.word, null)
+            ?: realWordByModel(dictionaries, head, current, null) ?: return null
         last = Committed(replacement, current.typed, emptyList(), false)
         return Fix(current.word.length, replacement)
     }
@@ -243,11 +348,13 @@ object TastaPrevFix {
         if (!current.word.all { it.isLetter() }) return null
         TastaPairs.prepare(RO)
         if (!TastaPairs.isReady(RO)) return null
+        // the next word may still stand without its accents, waiting for the word after it (so tired ca as | putea)
+        val nexts = nextSpellings(current)
         val left = head.trimEnd().takeIf { it.isNotEmpty() && it.last().isLetter() }
             ?.split(' ', '\n', '\t')?.last()?.trim('"', '(', '\'')?.takeIf { it.isNotEmpty() }
         fun score(form: String): Double? {
             val first = TastaPairs.logProbability(RO, left, form) ?: return null
-            val second = TastaPairs.logProbability(RO, form, next) ?: return null
+            val second = nexts.maxOf { TastaPairs.logProbability(RO, form, it) ?: return null }
             return first + second
         }
         val nowScore = score(now) ?: return null
@@ -258,10 +365,42 @@ object TastaPrevFix {
             if (s > bestScore) { best = form; bestScore = s }
         }
         if (best == null || best == now || bare(best) == best) return null
-        if (TastaPairs.pairCount(RO, best, next) < TastaTune.prevShortMinPair) return null
+        if (TastaTune.keepTypedHyphen && '-' in prev.typed && '-' !in best) return null
+        if (nexts.maxOf { TastaPairs.pairCount(RO, best, it) } < TastaTune.prevShortMinPair) return null
         if (bestScore - nowScore < ln(TastaTune.prevShortRatio.toDouble())) return null
         return if (prev.word.first().isUpperCase()) best.replaceFirstChar { it.uppercaseChar() } else best
     }
+
+    /** the word just typed and, where it was left without accents, its accented spellings */
+    private fun nextSpellings(current: Committed): List<String> {
+        val next = current.word.lowercase()
+        if (!TastaTune.shortNextSpellings) return listOf(next)
+        return listOf(next) + current.variants.map { it.lowercase() }.filter { v -> v.all { it.isLetter() } }
+    }
+
+    /**
+     * "in" is English and, without its accent, Romanian: the next word tells them apart where the text switches language
+     * (my wallet in geanta -> în geantă; la metrou în front of -> in front of). One pair must be seen
+     * [TastaTune.inWordRatio] times more often than the other. Names are left alone (in Malta is both).
+     */
+    private fun inWord(dictionaries: DictionaryFacilitator, prev: Committed, current: Committed): String? {
+        if (!TastaTune.inWord || Suggest.typesDiacritics() || !prev.typed.equals("in", ignoreCase = true)) return null
+        if (RO !in dictionaries.languages || EN !in dictionaries.languages) return null
+        if (!current.word.all { it.isLetter() } || !current.word.first().isLowerCase()) return null
+        TastaPairs.prepare(RO)
+        TastaPairs.prepare(EN)
+        if (!TastaPairs.isReady(RO) || !TastaPairs.isReady(EN)) return null
+        val romanian = nextSpellings(current).maxOf { TastaPairs.pairCount(RO, "în", it) }
+        val english = TastaPairs.pairCount(EN, "in", current.word.lowercase())
+        val now = prev.word.lowercase()
+        val best = if (now == "in" && romanian >= TastaTune.prevShortMinPair && romanian >= english * TastaTune.inWordRatio) "în"
+            else if (now == "în" && english >= TastaTune.prevShortMinPair && english >= maxOf(1L, romanian) * TastaTune.inWordRatio) "in"
+            else return null
+        return if (prev.word.first().isUpperCase()) best.replaceFirstChar { it.uppercaseChar() } else best
+    }
+
+    /** Romanian endings the dictionary also has after a hyphen (laptop-ul, weekend-uri) */
+    private val ARTICLES = setOf("ul", "ului", "uri", "urile", "urilor")
 
     /**
      * an unknown typed word corrected to the only word one slip away (mowr -> mower), while the decoder scored a word
@@ -341,10 +480,27 @@ object TastaPrevFix {
     private const val RO = "ro"
 
     /**
+     * the ending [stem] has before "aceasta" (seara aceasta, după această), or null when the pairs don't say. That word's
+     * own ending is not settled yet when the word before it is looked at, so both of its spellings count.
+     */
+    private fun beforeDemonstrative(stem: String, next: String): Char? {
+        val nexts = when (TastaText.strip(next.lowercase())) {
+            "aceasta" -> listOf("aceasta", "această")
+            "asta" -> listOf("asta")
+            else -> return null
+        }
+        if (!TastaPairs.isReady(RO)) return null
+        val a = nexts.sumOf { TastaPairs.pairCount(RO, stem + "a", it) }
+        val a2 = nexts.sumOf { TastaPairs.pairCount(RO, stem + "ă", it) }
+        return if (a >= 20 && a >= 5 * a2) 'a' else if (a2 >= 20 && a2 >= 5 * a) 'ă' else null
+    }
+
+    /**
      * the previous word with its final a / ă changed, if the words around it say so clearly; null to leave it.
      * [current] null: [prev] ends the sentence.
      */
     private fun finalA(dictionaries: DictionaryFacilitator, head: String, prev: Committed, current: Committed?): String? {
+        rwTrace(prev.typed) { "finalA word=${prev.word} decided=${prev.decided} next=${current?.word} head=[${head.takeLast(20)}]" }
         if (!TastaTune.finalA || !prev.decided || helium314.keyboard.latin.suggestions.Suggest.typesDiacritics()) return null
         val typed = prev.typed
         if (typed.length < 3 || typed.last() != 'a' || typed.drop(1).any { it.isUpperCase() }) return null
@@ -359,7 +515,16 @@ object TastaPrevFix {
         if (left == null && trimmed.isNotEmpty() && trimmed.last() !in ".!?") return null // after a comma or a number: no clear left word
         val odds = (TastaFinalA.logOdds(word, left, current?.word, current == null) ?: return null) +
             (if (current != null) TastaFinalA.nextPairOdds(word, left, current.word) else 0)
+        // a capital in the middle of a sentence is a name: only the old rule
+        val second = if (TastaTune.finalASecondLook && (left == null || word[0].isLowerCase())) TastaFinalA.secondLook(word, left, current?.word) else null
+        val demonstrative = current?.let { beforeDemonstrative(word.lowercase().dropLast(1), it.word) }
+        rwTrace(prev.typed) { "finalA odds=$odds second=$second demonstrative=$demonstrative left=$left" }
         val wanted = when {
+            // this: "această" stands before its noun, so it never ends a sentence (săptămâna aceasta.)
+            current == null && word.dropLast(1).equals("aceast", ignoreCase = true) -> 'a'
+            demonstrative != null -> demonstrative
+            second != null && second > TastaTune.finalASecondMargin -> 'ă'
+            second != null && second < -TastaTune.finalASecondMargin -> 'a'
             odds > TastaTune.finalAFixMargin -> 'ă'
             odds < -TastaTune.finalAFixMargin -> 'a'
             else -> return null
@@ -376,6 +541,25 @@ object TastaPrevFix {
      */
     @JvmStatic
     fun fix(dictionaries: DictionaryFacilitator, before: CharSequence?, prev: Committed?, current: Committed?): Fix? {
+        val byRules = fixByRules(dictionaries, before, prev, current)
+        if (prev == null || current == null || before == null || !prev.decided) return byRules
+        val tail = prev.word + " " + current.word
+        val text = before.toString()
+        if (!text.endsWith(tail)) return null
+        val head = text.substring(0, text.length - tail.length)
+        if (head.isNotEmpty() && !head.last().isWhitespace()) return null
+        // what stands there now, after the rules
+        val shown = byRules?.text?.removeSuffix(" " + current.word) ?: prev.word
+        addedHyphen(dictionaries, head, prev, shown, current.word)?.let {
+            return if (it == prev.word) null else Fix(tail.length, it + " " + current.word)
+        }
+        if (byRules != null) return byRules
+        val replacement = realWordByModel(dictionaries, head, prev, current.word) ?: return null
+        return Fix(tail.length, replacement + " " + current.word)
+    }
+
+    private fun fixByRules(dictionaries: DictionaryFacilitator, before: CharSequence?, prev: Committed?, current: Committed?): Fix? {
+        if (prev != null) rwTrace(prev.typed) { "fix() fixable=${prev.fixable} decided=${prev.decided} slips=${prev.slips} cur=${current?.word} before=${before?.takeLast(30)}" }
         if (prev == null || current == null || before == null || !(prev.fixable || prev.respelled || prev.slips.isNotEmpty() || prev.decided)) return null
         val tail = prev.word + " " + current.word
         val text = before.toString()
@@ -388,6 +572,13 @@ object TastaPrevFix {
 
         // a respelling that was a slip for another word (trying ti do: ți -> to; she saud that: s-aud -> said)
         if (prev.respelled) realWord(dictionaries, head, prev, current.word)?.let { replacement ->
+            last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
+            return Fix(tail.length, replacement + " " + current.word)
+        }
+        // a respelling the next word speaks against may be another form of the same letters (ce sa fac: s-a fac -> să fac):
+        // tried before the rules below go back to what was typed
+        if (TastaTune.shortBeforeRevert && prev.respelled) (shortWord(dictionaries, head, prev, current)
+                ?: inWord(dictionaries, prev, current))?.let { replacement ->
             last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
             return Fix(tail.length, replacement + " " + current.word)
         }
@@ -479,14 +670,15 @@ object TastaPrevFix {
             return Fix(tail.length, replacement + " " + current.word)
         }
         // a short word the next word decides: sa / să / s-a, ma / mă / m-a, si / și / și-a... see shortWord
-        shortWord(dictionaries, head, prev, current)?.let { replacement ->
+        (shortWord(dictionaries, head, prev, current) ?: inWord(dictionaries, prev, current))?.let { replacement ->
             last = Committed(current.word, current.typed, current.variants, current.fixable, current.respelled, current.slips, current.decided, current.alternatives)
             return Fix(tail.length, replacement + " " + current.word)
         }
         if (!prev.fixable) return null
 
         val nowFrequency = dictionaries.getMainDictFrequency(prev.word.lowercase())
-        val variants = prev.variants.filter { dictionaries.getMainDictFrequency(it.lowercase()) >= nowFrequency - RARER_LIMIT }
+        val variants = prev.variants.filter { dictionaries.getMainDictFrequency(it.lowercase()) >= nowFrequency - RARER_LIMIT
+            && !(TastaTune.keepTypedHyphen && '-' in prev.typed && '-' !in it) }
         val best = variants.maxByOrNull { pair(it, next) } ?: return null
         val bestNext = pair(best, next)
         if (bestNext < 0) return null

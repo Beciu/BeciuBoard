@@ -115,6 +115,8 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
                 && apps == dictGroup.hasDict(Dictionary.TYPE_APPS)
                 && personalization == dictGroup.hasDict(Dictionary.TYPE_USER_HISTORY)
                 && locales.size == dictionaryGroups.size
+                // Tasta: the main language is the first group: Romanian + English is not the same as English + Romanian
+                && locales.firstOrNull() == dictGroup.locale
                 && locales.none { findDictionaryGroupWithLocale(dictionaryGroups, it) == null }
     }
 
@@ -450,9 +452,13 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         }
     }
 
+    /** Tasta: the language where the last word is clearly most common, or null */
+    @Volatile private var lastWordLanguage: String? = null
+
     override fun adjustConfidences(word: String, wasAutoCapitalized: Boolean) {
         if (dictionaryGroups.size == 1 || word.contains(Constants.WORD_SEPARATOR))
             return
+        lastWordLanguage = helium314.keyboard.latin.tasta.TastaPairs.clearLanguage(dictionaryGroups.map { it.locale.language }, word.lowercase())
 
         // if the exact word is in contacts or apps, do nothing because it's in all dict groups
         // increasing all confidences may result in more prominent suggestions for currently unwanted locales
@@ -463,7 +469,12 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         // if suggestion was auto-capitalized, check against both the suggestion and the de-capitalized suggestion
         val decapitalizedSuggestion = if (wasAutoCapitalized) word.decapitalize(currentLocale) else word
         val validWord = dictionaryGroups.map { isValidWord(word, DictionaryFacilitator.ALL_DICTIONARY_TYPES, it) }
+        // Tasta: a word both dictionaries have, but that is far commoner in one language (era, a, care: Romanian; the, for:
+        // English), says nothing about the other. Before, "Când era" after an English sentence was a tie.
+        val rareIn = if (validWord.all { it }) helium314.keyboard.latin.tasta.TastaPairs.rareLanguages(
+            dictionaryGroups.map { it.locale.language }, word.lowercase()) else emptySet()
         dictionaryGroups.forEach {
+            if (it.locale.language in rareIn) return@forEach
             if (isValidWord(word, DictionaryFacilitator.ALL_DICTIONARY_TYPES, it)) {
                 it.increaseConfidence()
                 return@forEach
@@ -665,8 +676,13 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     override fun getPreferredLocale(): Locale? {
         if (dictionaryGroups.size < 2) return null
         val preferred = currentlyPreferredDictionaryGroup
-        return if (dictionaryGroups.all { it === preferred || it.confidence < preferred.confidence }) preferred.locale else null
+        if (dictionaryGroups.all { it === preferred || it.confidence < preferred.confidence }) return preferred.locale
+        // Tasta: a tie, mostly at a language switch: the language of the last word (that? Când era: Romanian)
+        return dictionaryGroups.firstOrNull { it.confidence == preferred.confidence && it.locale.language == lastWordLanguage }?.locale
     }
+
+    override fun isLessLikelyLanguage(language: String): Boolean =
+        (dictionaryGroups.firstOrNull { it.locale.language == language }?.confidence ?: 0) < dictionaryGroups.maxOf { it.confidence }
 
     override fun getFrequencyInTypedLanguage(word: String): Int {
         val preferred = preferredLocale ?: return getMainDictFrequency(word)
@@ -735,7 +751,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         }
 
         private fun getUsedLocales(mainLocale: Locale, context: Context): Collection<Locale> {
-            val locales = hashSetOf(mainLocale)
+            val locales = linkedSetOf(mainLocale) // Tasta: in order, the first group is the main language
             // adding secondary locales is a bit tricky since they depend on the subtype
             // but usually this is called with the selected subtype locale
             val selectedSubtype = SubtypeSettings.getSelectedSubtype(context.prefs())

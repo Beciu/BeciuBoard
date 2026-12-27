@@ -578,6 +578,12 @@ class KeyboardSwitcher private constructor() {
         state.onUpdateShiftState(autoCapsFlags, recapitalizeMode)
     }
 
+    /** Tasta: see [KeyboardState.onRestartInput] */
+    fun onRestartInput() = state.onRestartInput(latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
+
+    /** Tasta: see [KeyboardState.onReloadWhileTyping] */
+    fun onReloadWhileTyping() = state.onReloadWhileTyping()
+
     fun saveKeyboardState() {
         if (keyboard != null || isShowingEmojiPalettes || isShowingClipboardHistory) {
             state.onSaveKeyboardState()

@@ -50,6 +50,46 @@ object TastaFinalA {
     }
 
     /**
+     * The second look, once the next word is typed ([next] null: the word ends the sentence): log odds (x 100) that
+     * [word] should end in ă. A logistic regression over 27000 such words of Tatoeba sentences outside the test sets
+     * (out/loop-scripts/fa3.py): the numbers of [logOdds], the counts of both forms next to each neighbour, and small
+     * weights ("W " keys) for the neighbours, their endings, and the ending of the word itself. Null if unknown.
+     */
+    fun secondLook(word: String, previous: String?, next: String?): Int? {
+        val w = word.lowercase()
+        if (w.length < 3 || (w.last() != 'a' && w.last() != 'ă') || !TastaPairs.isReady(LANGUAGE)) return null
+        val stem = w.dropLast(1)
+        val prior = (value("P $stem") ?: return null) / 100.0
+        val p = previous?.lowercase()
+        val n = next?.lowercase()
+        val countA = TastaPairs.count(LANGUAGE, stem + "a").coerceAtLeast(20)
+        val countA2 = TastaPairs.count(LANGUAGE, stem + "ă").coerceAtLeast(20)
+        /** how much more often ă than a is seen with a neighbour, each per 10000 uses of its form */
+        fun ratio(withA2: Long, withA: Long) =
+            kotlin.math.ln((withA2 * 1e4 / countA2 + 3) / (withA * 1e4 / countA + 3))
+        var score = 0.385 + 0.865 * prior
+        if (p == null) score += -0.908 + 0.710 * prior
+        else {
+            val left = value("L $p")
+            score += if (left == null) -0.117 else 0.739 * left / 100
+            score += 0.716 * (value("B $p $stem") ?: 0) / 100
+            score += 0.143 * ratio(TastaPairs.pairCount(LANGUAGE, p, stem + "ă"), TastaPairs.pairCount(LANGUAGE, p, stem + "a"))
+        }
+        if (n == null) score += 0.211 + 0.526 * (value("E $stem") ?: 0) / 100
+        else {
+            val right = value("R $n")
+            score += if (right == null) -0.107 else 0.706 * right / 100
+            score += 0.431 * ratio(TastaPairs.pairCount(LANGUAGE, stem + "ă", n), TastaPairs.pairCount(LANGUAGE, stem + "a", n))
+        }
+        val l = p ?: "^"
+        val r = n ?: "$"
+        for (clue in arrayOf("l2:" + l.takeLast(2), "l1:" + l.takeLast(1), "r2:" + r.takeLast(2), "r1:" + r.takeLast(1), "l:$l", "r:$r",
+                "s2:" + stem.takeLast(2), "s3:" + stem.takeLast(3), "pr:" + (if (l.length <= 4) l else "~") + "_" + r.takeLast(1)))
+            score += (value("W $clue") ?: 0) / 1000.0
+        return (score * 100).toInt()
+    }
+
+    /**
      * log odds (x 100) to add for the next word, from how often each form of a common word (aceasta / această) is
      * followed by it in the subtitle pairs (această carte, aceasta este); 0 when the counts are thin, the word is
      * not common, or the previous word clearly says the opposite (o primă încercare).

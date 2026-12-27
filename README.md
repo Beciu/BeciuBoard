@@ -83,6 +83,17 @@ You can type by sliding your finger across the letters without the closed Google
 
 Everything else comes from HeliBoard: clipboard history, emoji search, one-handed mode, floating keyboard, number row, themes and more.
 
+### With Obtainium
+
+[Obtainium](https://github.com/ImranR98/Obtainium) installs apps from their GitHub releases and tells you when there is a new version. With Obtainium installed, open one of these links on your phone:
+
+- [Add BeciuBoard](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522ro.tasta.keyboard%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252FBeciu%252FBeciuBoard%2522%252C%2522author%2522%253A%2522Beciu%2522%252C%2522name%2522%253A%2522BeciuBoard%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522BeciuBoard-%255B0-9.%255D%252B%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D): the normal version, for most people
+- [Add BeciuBoard with SMS codes](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522ro.tasta.keyboard%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252FBeciu%252FBeciuBoard%2522%252C%2522author%2522%253A%2522Beciu%2522%252C%2522name%2522%253A%2522BeciuBoard%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522-sms%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D): the `-sms` version
+
+You can also tap Add App in Obtainium and paste `https://github.com/Beciu/BeciuBoard`. Every release has two APKs, so set "Filter links by regex" to `BeciuBoard-[0-9.]+\.apk$` for the normal version or `-sms\.apk$` for the SMS one.
+
+If you use Obtainium, leave BeciuBoard's own automatic updates off, so that only one of them updates the app.
+
 ## What was tested
 
 All tests ran on an Android 16 emulator. Nothing has been tested on a real phone yet.

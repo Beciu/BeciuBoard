@@ -44,6 +44,9 @@ class TestPadActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
                     Log.i("TASTA_PAD", "text=" + s.toString().replace("\n", "\\n"))
+                    // some apps restart input after every change of the text
+                    if (intent.getBooleanExtra("restart", false))
+                        edit.post { getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(edit) }
                 }
             })
             clearReceiver = object : android.content.BroadcastReceiver() {

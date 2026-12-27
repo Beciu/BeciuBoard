@@ -167,4 +167,9 @@ public interface DictionaryFacilitator {
     @NonNull List<DictionaryStats> getDictionaryStats(final Context context);
 
     enum UnlearnEvent { BACKSPACE, REJECTION, REVERT }
+
+    /** Tasta: whether another enabled language is likelier than [language] to be the one being typed */
+    default boolean isLessLikelyLanguage(@NonNull String language) {
+        return false;
+    }
 }

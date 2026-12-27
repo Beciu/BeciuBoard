@@ -54,6 +54,7 @@ object TastaBench {
                 delay = intent.getIntExtra("delay", 4).toLong(),
                 clear = intent.getBooleanExtra("clear", false),
                 prefixes = intent.getBooleanExtra("prefixes", false),
+                prefixMax = intent.getIntExtra("premax", 3),
                 natural = intent.getBooleanExtra("natural", false),
             )
             val lang = intent.getStringExtra("lang")
@@ -94,7 +95,7 @@ object TastaBench {
     }
 
     data class Params(val input: File, val output: File, val sigma: Float, val omit: Float, val swap: Float,
-                      val dbl: Float, val noDiacritics: Boolean, val noHyphens: Boolean, val seedEach: Boolean, val seed: Int, val limit: Int, val skip: Int, val delay: Long, val prefixes: Boolean,
+                      val dbl: Float, val noDiacritics: Boolean, val noHyphens: Boolean, val seedEach: Boolean, val seed: Int, val limit: Int, val skip: Int, val delay: Long, val prefixes: Boolean, val prefixMax: Int,
                       val clear: Boolean, val natural: Boolean = false)
 
     private val tokenRegex = Regex("""[\p{L}]+(?:['\-][\p{L}]+)*|[.,?!]""")
@@ -157,7 +158,7 @@ object TastaBench {
                 if (p.prefixes) prefixStrips.put(wordPrefixes)
                 for (c in chars) actions.add {
                     typedWord.append(touch(ime, c, rnd, p.sigma))
-                    if (p.prefixes && typedWord.length <= 3 && typedWord.length < chars.size) {
+                    if (p.prefixes && typedWord.length <= p.prefixMax && typedWord.length < chars.size) {
                         ime.mInputLogic.performUpdateSuggestionStripSync(Settings.getValues(), InputStyle.TYPING)
                         wordPrefixes.put(JSONArray(stripWords(ime, 18)))
                     }

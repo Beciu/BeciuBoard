@@ -31,4 +31,21 @@ object TastaNextWords {
         val parts = table.get(language, "${first.lowercase()} ${second.lowercase()}")?.split(' ') ?: return emptyList()
         return (0 until parts.size / 2).mapNotNull { i -> parts[2 * i + 1].toIntOrNull()?.let { parts[2 * i] to it } }
     }
+
+    /**
+     * [lookup] in the tables of all [languages] these two words belong to. The Romanian table also has English contexts, from
+     * the few English lines in Romanian subtitles, with odd next words cut at apostrophes (i can: t, dream, go; in the:
+     * sky, Back, street). A language where [second] followed [first] far less often than in another one is left out.
+     */
+    @JvmStatic
+    fun lookupOwn(languages: Collection<String>, first: String, second: String): List<Pair<String, Int>> {
+        val ratio = TastaTune.nextWordsOwnRatio
+        if (ratio <= 0 || languages.size < 2 || !languages.all { TastaPairs.isReady(it) })
+            return languages.flatMap { lookup(it, first, second) }
+        val found = languages.associateWith { lookup(it, first, second) }.filterValues { it.isNotEmpty() }
+        if (found.isEmpty()) return emptyList()
+        val counts = languages.associateWith { TastaPairs.pairCount(it, first, second) }
+        val most = counts.values.max()
+        return found.filterKeys { most <= ratio * maxOf(counts.getValue(it), 1L) }.values.flatten()
+    }
 }

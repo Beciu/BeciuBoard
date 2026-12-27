@@ -152,8 +152,28 @@ class KeyboardState(private val switchActions: SwitchActions) {
     }
 
     private fun slideInto(layout: LayoutDirective) {
-        isInLayoutSlide = true
         setLayout(layout)
+        isInLayoutSlide = !pageStays
+    }
+
+    private val isSymbolsMode get() = mode == Mode.SYMBOLS || mode == Mode.SYMBOLS_SHIFTED
+
+    /**
+     * Tasta: the symbols page stays until the letters key is pressed (and the other way around), also when that key was
+     * still down while the next one was tapped, or the finger slid from it. Off when the user chose to go back to the
+     * letters after a symbol and space.
+     */
+    private val pageStays get() = (isSymbolsMode || mode == Mode.ALPHABET) && Mode.SYMBOLS !in Settings.getValues().mAlphaAfterSpace
+
+    /** Tasta: the app restarted input in the same field, some do it after every character: the symbols page stays */
+    fun onRestartInput(autoCapsFlags: Int, recapitalizeMode: RecapitalizeMode?) {
+        if (isSymbolsMode && pageStays) return
+        resetToAlpha(autoCapsFlags, recapitalizeMode)
+    }
+
+    /** Tasta: the keyboard is about to be loaded again while typing (emoji search in ":)"): come back to the symbols page */
+    fun onReloadWhileTyping() {
+        if (isSymbolsMode && pageStays) onSaveKeyboardState()
     }
 
     fun setLayout(layout: LayoutDirective) {
@@ -258,13 +278,13 @@ class KeyboardState(private val switchActions: SwitchActions) {
                 }
             )
             KeyCode.SYMBOL_ALPHA -> {
-                if (symbolKeyState == ModifierKeyState.CHORDING) {
+                if (symbolKeyState == ModifierKeyState.CHORDING && !pageStays) {
                     // Switch back to the previous keyboard mode if the user chords the mode change key and
                     // another key, then releases the mode change key.
                     loadPreviousLayout(autoCapsFlags, recapitalizeMode)
                 }
                 if (withSliding) {
-                    isInLayoutSlide = true
+                    isInLayoutSlide = !pageStays
                 }
                 symbolKeyState = ModifierKeyState.RELEASED
             }
@@ -393,11 +413,11 @@ class KeyboardState(private val switchActions: SwitchActions) {
             }
             if (mode == Mode.SYMBOLS || mode == Mode.SYMBOLS_SHIFTED) {
                 // In symbols mode, the shift key is actually the more-symbols toggle
-                if (shiftKeyState == ModifierKeyState.CHORDING) {
+                if (shiftKeyState == ModifierKeyState.CHORDING && !pageStays) {
                     loadPreviousLayout(autoCapsFlags, recapitalizeMode)
                 }
                 if (withSliding) {
-                    isInLayoutSlide = true
+                    isInLayoutSlide = !pageStays
                 }
                 return
             }
