@@ -422,6 +422,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
             }
 
             UserHistoryDictionary.addToDictionary(userHistoryDictionary, ngramContext, wordToUse, isValid, timeStampInSeconds)
+            if (BuildConfig.DEBUG) Log.d("TastaHistory", "learned $wordToUse after ${ngramContext.getNthPrevWord(1)}")
         }
         // we use the original word, because that's the one that is "unlearned" when the user corrects the word
         synchronized(wordsWaitingForHistory) { wordsWaitingForHistory[word] = addJob }
@@ -502,6 +503,37 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         if (dictionaryGroups.any { it.confidence > 0 && it !== preferred })
             return null
         return preferred
+    }
+
+    override fun correctUserHistory(old: List<String>, corrected: List<String>, before: NgramContext,
+                                    timeStampInSeconds: Long, blockPotentiallyOffensive: Boolean) {
+        val cancelled = old.map { word ->
+            val job = synchronized(wordsWaitingForHistory) { wordsWaitingForHistory.remove(word) }
+            job?.cancel()
+            job != null
+        }
+        // nothing was waiting (incognito, or typed long ago): nothing to learn either
+        if (old.size != corrected.size && !cancelled.all { it }) return
+        var context = before
+        corrected.forEachIndexed { i, word ->
+            if (old.size != corrected.size || cancelled[i]) {
+                findDictGroupForAddingWord(word, false, context.isBeginningOfSentenceContext)?.let {
+                    addWordToUserHistory(it, context, word, false, timeStampInSeconds.toInt(), blockPotentiallyOffensive)
+                }
+            }
+            context = context.getNextNgramContext(WordInfo(word))
+        }
+    }
+
+    override fun isOwnWord(word: String): Boolean {
+        val forms = setOf(word, word.lowercase(), word.lowercase().replaceFirstChar { it.uppercaseChar() })
+        return dictionaryGroups.any { group -> runCatching {
+            forms.any { w ->
+                (group.getSubDict(Dictionary.TYPE_USER_HISTORY)?.getFrequency(w) ?: -1) >= helium314.keyboard.latin.tasta.TastaTune.ownWordProbability
+                    || (group.getSubDict(Dictionary.TYPE_USER)?.getFrequency(w) ?: -1) > 0
+                    || (group.getSubDict(Dictionary.TYPE_CONTACTS)?.getFrequency(w) ?: -1) > 0
+            }
+        }.getOrDefault(false) } // a dictionary that isn't loaded yet
     }
 
     override fun unlearnFromUserHistory(word: String, ngramContext: NgramContext,
@@ -696,6 +728,22 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     override fun getNgramFrequencyInLanguage(language: String, prev: String, word: String): Int {
         val dict = dictionaryGroups.firstOrNull { it.locale.language == language }?.getDict(Dictionary.TYPE_MAIN) ?: return -1
         return dict.getNgramFrequency(NgramContext(NgramContext.WordInfo(prev)), word)
+    }
+
+    override fun getLocales(): List<Locale> = dictionaryGroups.map { it.locale }.distinct()
+
+    override fun getPersonalWords(): Map<String, Map<String, Int>>? {
+        val groups = dictionaryGroups
+        return listOf(Dictionary.TYPE_USER, Dictionary.TYPE_CONTACTS, Dictionary.TYPE_USER_HISTORY).associateWith { type ->
+            val words = HashMap<String, Int>()
+            groups.forEach { group ->
+                group.getSubDict(type)?.let { words.putAll(it.wordsWithProbability ?: return null) }
+            }
+            words.filterKeys { w -> groups.none { group ->
+                val main = group.getDict(Dictionary.TYPE_MAIN)
+                main != null && (main.isValidWord(w) || main.isValidWord(w.lowercase(group.locale)) || group.isBlacklisted(w))
+            } }
+        }
     }
 
     override fun getLanguages(): List<String> = dictionaryGroups.map { it.locale.language }.distinct()

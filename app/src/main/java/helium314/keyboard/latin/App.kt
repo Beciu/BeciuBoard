@@ -44,7 +44,8 @@ class App : Application() {
             scope.launch { if (BuildConfig.DEBUG) upgradeToolbarPrefs(prefs()) },
             scope.launch { transferOldPinnedClips(ctx) }, // todo: remove in a few months, maybe end 2026
             scope.launch { Defaults.initDynamicDefaults(ctx) },
-            scope.launch { helium314.keyboard.latin.tasta.ExcludedWords.init(ctx) }
+            scope.launch { helium314.keyboard.latin.tasta.ExcludedWords.init(ctx) },
+            scope.launch { helium314.keyboard.latin.tasta.TastaTouch.init(ctx) }
         )
         runBlocking { jobs.joinAll() } // word should be finished before anything else is started
 

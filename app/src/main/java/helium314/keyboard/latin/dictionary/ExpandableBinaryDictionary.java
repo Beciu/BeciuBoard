@@ -550,6 +550,29 @@ abstract public class ExpandableBinaryDictionary extends Dictionary {
         });
     }
 
+    /** Tasta: the words of this dictionary with their probability (no n-grams), or null if it is busy. Not for the UI thread. */
+    @Nullable
+    public Map<String, Integer> getWordsWithProbability() {
+        reloadDictionaryIfRequired();
+        boolean lockAcquired = false;
+        try {
+            lockAcquired = mLock.readLock().tryLock(TIMEOUT_FOR_READ_OPS_IN_MILLISECONDS, TimeUnit.MILLISECONDS);
+            if (!lockAcquired || mBinaryDictionary == null) return null;
+            final Map<String, Integer> words = new HashMap<>();
+            int token = 0;
+            do {
+                final BinaryDictionary.NextWordLight next = mBinaryDictionary.getNextWordLight(token);
+                if (!next.mIsNotAWord && !next.mWord.isEmpty()) words.put(next.mWord, next.mProbability);
+                token = next.mNextToken;
+            } while (token != 0);
+            return words;
+        } catch (final InterruptedException e) {
+            return null;
+        } finally {
+            if (lockAcquired) mLock.readLock().unlock();
+        }
+    }
+
     public DictionaryStats getDictionaryStats() {
         reloadDictionaryIfRequired();
         final String dictName = mDictName;

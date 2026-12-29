@@ -818,8 +818,10 @@ public class LatinIME extends InputMethodService implements
         helium314.keyboard.latin.tasta.TastaStarts.init(this);
         helium314.keyboard.latin.tasta.TastaAnagrams.init(this);
         helium314.keyboard.latin.tasta.TastaNextWords.prepare(mDictionaryFacilitator.getMainLocale().getLanguage());
-        if (!JniUtils.sHaveGestureLib && Settings.getValues().mGestureInputEnabled)
-            helium314.keyboard.latin.tasta.glide.TastaGlide.prepare(this, mDictionaryFacilitator.getMainLocale());
+        if (!JniUtils.sHaveGestureLib && Settings.getValues().mGestureInputEnabled) {
+            helium314.keyboard.latin.tasta.glide.TastaGlide.prepare(this, mDictionaryFacilitator.getLocales());
+            helium314.keyboard.latin.tasta.glide.TastaGlide.preparePersonal(mDictionaryFacilitator);
+        }
 
         setGestureDataGatheringMode(editorInfo, restarting);
 

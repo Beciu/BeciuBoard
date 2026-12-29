@@ -101,6 +101,7 @@ public class KeyDetector {
                 primaryKey = key;
             }
         }
-        return primaryKey;
+        // Tasta: the letter that was meant, if the fingers of this user always land a bit beside the keys
+        return helium314.keyboard.latin.tasta.TastaTouch.aimedKey(mKeyboard, primaryKey, touchX, touchY);
     }
 }

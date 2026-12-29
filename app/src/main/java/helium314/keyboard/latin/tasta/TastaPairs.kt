@@ -269,6 +269,18 @@ object TastaPairs {
         .map { it to count(it, word).toDouble() / (total(it) ?: Double.MAX_VALUE) }
         .filter { it.second > 0 }.maxByOrNull { it.second }?.first
 
+    /**
+     * no less than [bestLogProbability] and [cachedLogProbability] of the same words, from the two words' own counts (a
+     * pair is never seen more often than either of its words): rules a candidate out without reading its line of pairs
+     */
+    fun mostLogProbability(languages: Collection<String>, previous: String, word: String): Double? =
+        languages.mapNotNull { language ->
+            val total = total(language) ?: return@mapNotNull null
+            val c = leading(language, word.lowercase()) ?: 0
+            val prev = leading(language, previous.lowercase()) ?: 0
+            ln((minOf(c, prev) + SMOOTHING * ((c + 0.5) / total)) / (prev + SMOOTHING))
+        }.maxOrNull()
+
     /** the best of [logProbability] over [languages] (mixed typing: each pair in whichever language has it) */
     fun bestLogProbability(languages: Collection<String>, previous: String?, word: String): Double? =
         languages.mapNotNull { logProbability(it, previous, word) }.maxOrNull()

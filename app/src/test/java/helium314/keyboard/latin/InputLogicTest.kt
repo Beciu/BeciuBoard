@@ -100,6 +100,45 @@ class InputLogicTest {
         assertEquals("there", composingText)
     }
 
+    // a correction shortens the text, the next key lengthens it again, only then the app reports the first edit
+    @Test fun lateReportOfOwnEditIsNoCursorMove() {
+        setText("hello there ")
+        val end = cursor
+        assert(connection.isBelatedExpectedUpdate(end, end, end, end, -1, -1))
+        connection.beginBatchEdit()
+        connection.deleteTextBeforeCursor(1)
+        connection.endBatchEdit()
+        connection.beginBatchEdit()
+        connection.commitText("x", 1)
+        connection.endBatchEdit()
+        assert(connection.isBelatedExpectedUpdate(end, end - 1, end, end - 1, -1, -1))
+        assert(connection.isBelatedExpectedUpdate(end - 1, end, end - 1, end, -1, -1))
+        // everything is reported: the same move is the user's now
+        assert(!connection.isBelatedExpectedUpdate(end, end - 1, end, end - 1, -1, -1))
+    }
+
+    // the same, with the letters typed just before the correction reported late too: one of them ends where the correction does
+    @Test fun lateReportsOfTypingAndCorrection() {
+        setText("hello there ")
+        val end = cursor
+        fun edit(delete: Int, add: String) {
+            connection.beginBatchEdit()
+            if (delete > 0) connection.deleteTextBeforeCursor(delete)
+            connection.commitText(add, 1)
+            connection.endBatchEdit()
+        }
+        fun report(from: Int, to: Int) = connection.isBelatedExpectedUpdate(from, to, from, to, -1, -1)
+        edit(0, "a")
+        edit(0, "b")
+        edit(2, "c") // the cursor is after "c" now, where it was after "a"
+        assert(report(end, end + 1)) // "a"
+        assert(report(end + 1, end + 2)) // "b"
+        edit(0, "d")
+        assert(report(end + 2, end + 1)) // "c"
+        assert(report(end + 1, end + 2)) // "d"
+        assert(!report(end + 2, end + 1)) // the user
+    }
+
     @Test fun deleteMultiCodepointText() {
         setText("hello there \uD83E\uDF00")
         functionalKeyPress(KeyCode.DELETE)

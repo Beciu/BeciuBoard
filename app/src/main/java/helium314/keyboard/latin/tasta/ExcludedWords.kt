@@ -70,6 +70,10 @@ object ExcludedWords {
         }.onFailure { Log.e(TAG, "could not read excluded words", it) }
         loaded = true
         migrate(p)
+        runCatching { britishWords = context.assets.open("keep/en.txt").bufferedReader().useLines { it.toHashSet() } }
+            .onFailure { Log.e(TAG, "could not read the British words", it) }
+        runCatching { TastaTwoSlips.setHyphenated(context.assets.open("keep/ro-hyphen.txt").bufferedReader().readLines()) }
+            .onFailure { Log.e(TAG, "could not read the words with a hyphen", it) }
     }
 
     /** 1.0.2 excluded the corrected word after 3 undos; now the typed word is kept instead */
@@ -102,7 +106,34 @@ object ExcludedWords {
     fun isKeptAsTyped(word: String): Boolean {
         val k = key(word)
         return keptThisSession.contains(k) || kept.containsKey(k) || (TastaTune.keepTextingWords && k in TEXTING_WORDS)
+                || (TastaTune.keepBritishWords && k in britishWords)
     }
+
+    /** words the American dictionary lacks, mostly British spellings (colour, tyre, cheque): right as they are, not typos of
+     *  the American ones (color, type, chewie). Built from the British dictionary by out/loop-scripts/british.py */
+    @Volatile private var britishWords: Set<String> = emptySet()
+
+    /** what a chat abbreviation stands for, or null if it is none, has other meanings (ig, fr) or the user keeps it as typed */
+    fun textingMeaning(word: String): List<String>? {
+        val k = key(word)
+        if (keptThisSession.contains(k) || kept.containsKey(k)) return null
+        return TEXTING_MEANINGS[k]
+    }
+
+    private val TEXTING_MEANINGS = mapOf(
+        "pls" to listOf("please"), "plz" to listOf("please"), "thx" to listOf("thanks"), "ty" to listOf("thanks"),
+        "btw" to listOf("anyway"), "tho" to listOf("though"), "ppl" to listOf("people"), "bc" to listOf("because"),
+        "cuz" to listOf("because"), "ur" to listOf("your", "you're"), "rn" to listOf("now"), "smth" to listOf("something"),
+        "sth" to listOf("something"), "tf" to listOf("hell"), "tmrw" to listOf("tomorrow"), "tmr" to listOf("tomorrow"),
+        "rly" to listOf("really"), "sry" to listOf("sorry"), "dm" to listOf("message"), "np" to listOf("problem"),
+        "ofc" to listOf("course"), "gn" to listOf("night"), "ms" to listOf("mersi", "mulțumesc"),
+        "mrs" to listOf("mersi", "mulțumesc"), "pt" to listOf("pentru"), "tb" to listOf("trebuie"),
+        "tre" to listOf("trebuie"), "cf" to listOf("faci"), "nmk" to listOf("nimic"), "nmc" to listOf("nimic"),
+        "bn" to listOf("bine"), "sal" to listOf("salut"), "frt" to listOf("frate", "foarte"), "nush" to listOf("știu"),
+        "cv" to listOf("ceva"), "dp" to listOf("după"), "vb" to listOf("vorbim", "vorba", "vorbă"), "dk" to listOf("dacă"),
+        "bv" to listOf("bravo"), "cnv" to listOf("cineva"), "msj" to listOf("mesaj"), "mna" to listOf("mama"),
+        "plm" to listOf("naiba"), "drq" to listOf("dracu", "naiba"), "pp" to listOf("pupici"), "dc" to listOf("ce"),
+    )
 
     /** common chat abbreviations, English and Romanian: typed on purpose, never "corrected" (pls -> plus, tbh -> both) */
     private val TEXTING_WORDS = setOf(
@@ -133,11 +164,13 @@ object ExcludedWords {
     @JvmStatic
     fun recordUndo(context: Context, committedWord: String, typedWord: CharSequence): Boolean {
         init(context)
+        lastUndo = null
         val p = context.prefs()
         if (!p.getBoolean(PREF_LEARN_FROM_UNDO, DEFAULT_LEARN_FROM_UNDO)) return false
         val t = key(typedWord.toString())
         // a pure capitalization change is not a rejection of the correction
         if (t.isEmpty() || t == key(committedWord)) return false
+        lastUndo = Undo(t, keptThisSession.contains(t), undoCounts[t], kept.containsKey(t))
         keptThisSession.add(t)
         if (kept.containsKey(t)) return false
         val count = (undoCounts[t] ?: 0) + 1
@@ -150,6 +183,26 @@ object ExcludedWords {
         save()
         Log.i(TAG, "undo of '$committedWord' (typed '$typedWord'): $count, kept: $nowKept")
         return nowKept
+    }
+
+    /** what was known about [word] before its last undo */
+    private class Undo(val word: String, val keptThisSession: Boolean, val count: Int?, val kept: Boolean)
+    private var lastUndo: Undo? = null
+
+    /**
+     * The last undo was none: the user went on deleting (vina -> vină, deleted to write something else), or made another
+     * word of it. Everything is again as it was before.
+     */
+    @JvmStatic
+    fun withdrawUndo(context: Context) {
+        val undo = lastUndo ?: return
+        lastUndo = null
+        if (!undo.keptThisSession) keptThisSession.remove(undo.word)
+        if (undo.kept) return // it was on the list before, nothing was counted
+        kept.remove(undo.word)
+        if (undo.count == null) undoCounts.remove(undo.word) else undoCounts[undo.word] = undo.count
+        save()
+        Log.i(TAG, "undo of '${undo.word}' withdrawn")
     }
 
     /** never autocorrect the typed [word] (from the pending list in Settings) */

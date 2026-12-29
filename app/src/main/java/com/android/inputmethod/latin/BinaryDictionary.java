@@ -290,8 +290,13 @@ public final class BinaryDictionary extends Dictionary {
         }
         // TOOD: Pass multiple previous words information for n-gram.
         getSuggestionsNative(mNativeDict, proximityInfoHandle,
-                getTraverseSession(sessionId).getSession(), inputPointers.getXCoordinates(),
-                inputPointers.getYCoordinates(), inputPointers.getTimes(),
+                getTraverseSession(sessionId).getSession(),
+                // Tasta: where the user aimed, without the offset their fingers always have
+                isGesture ? inputPointers.getXCoordinates() : helium314.keyboard.latin.tasta.TastaTouch.aimed(
+                        inputPointers.getXCoordinates(), inputPointers.getYCoordinates(), inputPointers.getPointerSize(), false),
+                isGesture ? inputPointers.getYCoordinates() : helium314.keyboard.latin.tasta.TastaTouch.aimed(
+                        inputPointers.getXCoordinates(), inputPointers.getYCoordinates(), inputPointers.getPointerSize(), true),
+                inputPointers.getTimes(),
                 inputPointers.getPointerIds(), session.mInputCodePoints, inputSize,
                 session.mNativeSuggestOptions.getOptions(), session.mPrevWordCodePointArrays,
                 session.mIsBeginningOfSentenceArray, ngramContext.getPrevWordCount(),

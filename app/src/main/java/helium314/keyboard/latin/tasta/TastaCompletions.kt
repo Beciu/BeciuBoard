@@ -21,7 +21,14 @@ object TastaCompletions {
     private const val MIN_FREQUENCY = 80
 
     /** words sorted by [keys], their letters without diacritics */
-    private class Index(val words: Array<String>, val freqs: IntArray, val keys: Array<String>)
+    private class Index(val words: Array<String>, val freqs: IntArray, val keys: Array<String>) {
+        // which hashes occur (256 KB): the typo rules look up hundreds of made-up spellings after a space, nearly all
+        // of them no words, and this answers "surely not" without the binary search
+        private val seen = LongArray(1 shl 15)
+        init { for (k in keys) slot(k).let { seen[it ushr 6] = seen[it ushr 6] or (1L shl (it and 63)) } }
+        private fun slot(key: String): Int { val h = key.hashCode() * -0x61c88647; return (h ushr 11) }
+        fun mayHave(key: String): Boolean = slot(key).let { seen[it ushr 6] and (1L shl (it and 63)) != 0L }
+    }
 
     private val indexes = ConcurrentHashMap<String, Index>()
     private val loading = ConcurrentHashMap.newKeySet<String>()
@@ -57,10 +64,13 @@ object TastaCompletions {
         }
     }
 
+    fun isReady(language: String) = indexes.containsKey(language)
+
     /** the most common word of [language] whose letters without diacritics are exactly [key] (lowercase), or null */
     @JvmStatic
     fun exact(language: String, key: String): Pair<String, Int>? {
         val index = indexes[language] ?: return null
+        if (!index.mayHave(key)) return null
         var lo = 0
         var hi = index.keys.size
         while (lo < hi) {

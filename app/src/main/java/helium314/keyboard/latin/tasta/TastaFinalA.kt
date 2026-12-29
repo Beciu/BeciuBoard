@@ -50,6 +50,42 @@ object TastaFinalA {
     }
 
     /**
+     * ln (x 100) of how often the short word [form] (să, s-a, l-a) stands before words that end like [next], by the last
+     * four letters or else three (tasteze, pășunat): out/loop-scripts/suf1.py, "S " keys. Null if unknown.
+     */
+    fun beforeEnding(form: String, next: String): Int? {
+        val n = TastaText.strip(next.lowercase())
+        if (n.length < 4) return null
+        return value("S $form ${n.takeLast(4)}") ?: value("S $form ${n.takeLast(3)}")
+    }
+
+    /**
+     * The first look, at the space or before a comma, the next word unknown: log odds (x 100) that [word] should end
+     * in ă. Fitted like [secondLook] (out/loop-scripts/fa6.py, "V " keys): 2044 wrong of 28000 instead of 2467.
+     */
+    fun firstLook(word: String, previous: String?): Int? {
+        val w = word.lowercase()
+        if (w.length < 3 || (w.last() != 'a' && w.last() != 'ă') || !TastaPairs.isReady(LANGUAGE)) return null
+        val stem = w.dropLast(1)
+        val prior = (value("P $stem") ?: return null) / 100.0
+        val p = previous?.lowercase()
+        var score = 0.143 + 0.957 * prior
+        if (p == null) score += -1.220 + 0.893 * prior
+        else {
+            val countA = TastaPairs.count(LANGUAGE, stem + "a").coerceAtLeast(20)
+            val countA2 = TastaPairs.count(LANGUAGE, stem + "ă").coerceAtLeast(20)
+            score += (0.605 * (value("L $p") ?: 0) + 0.827 * (value("B $p $stem") ?: 0)) / 100
+            score += 0.132 * kotlin.math.ln((TastaPairs.pairCount(LANGUAGE, p, stem + "ă") * 1e4 / countA2 + 3)
+                / (TastaPairs.pairCount(LANGUAGE, p, stem + "a") * 1e4 / countA + 3))
+        }
+        val l = p ?: "^"
+        for (clue in arrayOf("l3:" + l.takeLast(3), "l2:" + l.takeLast(2), "l1:" + l.takeLast(1), "l:$l",
+                "s2:" + stem.takeLast(2), "s3:" + stem.takeLast(3)))
+            score += (value("V $clue") ?: 0) / 1000.0
+        return (score * 100).toInt()
+    }
+
+    /**
      * The second look, once the next word is typed ([next] null: the word ends the sentence): log odds (x 100) that
      * [word] should end in ă. A logistic regression over 27000 such words of Tatoeba sentences outside the test sets
      * (out/loop-scripts/fa3.py): the numbers of [logOdds], the counts of both forms next to each neighbour, and small

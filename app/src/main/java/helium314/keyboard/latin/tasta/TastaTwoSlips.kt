@@ -23,6 +23,37 @@ object TastaTwoSlips {
         return kotlin.math.abs(row[a.code] - row[b.code]) <= 1 && kotlin.math.abs(col[a.code] - col[b.code]) <= 1.1f
     }
 
+    /** Romanian words with a hyphen (s-a, n-am, spune-mi) and their bare letters, by the number of letters */
+    @Volatile private var hyphenated: Map<Int, List<Pair<String, String>>> = emptyMap()
+    fun setHyphenated(words: List<String>) {
+        hyphenated = words.filter { '-' in it }.map { it to TastaText.strip(it).replace("-", "") }.groupBy { it.second.length }
+    }
+
+    /** the words with a hyphen that have the letters of [typed] (true) or are one slip away from it (false) */
+    fun hyphenated(typed: String): List<Pair<String, Boolean>> {
+        val t = TastaText.strip(typed)
+        val out = ArrayList<Pair<String, Boolean>>()
+        for (n in t.length - 1..t.length + 1) for ((word, letters) in hyphenated[n] ?: continue)
+            if (letters == t) out.add(word to true) else if (isOneSlip(t, letters)) out.add(word to false)
+        return out
+    }
+
+    /** whether the letters of [word] are one slip from those of [typed] */
+    fun isOneSlipFrom(typed: String, word: String) = isOneSlip(TastaText.strip(typed), TastaText.strip(word).replace("-", ""))
+
+    /** [t] is [w] with a neighbouring key, two letters swapped, a letter left out (not the first) or one doubled */
+    private fun isOneSlip(t: String, w: String): Boolean {
+        var i = 0
+        while (i < t.length && i < w.length && t[i] == w[i]) i++
+        return when (t.length - w.length) {
+            0 -> i < w.length && (near(t[i], w[i]) && t.regionMatches(i + 1, w, i + 1, w.length - i - 1)
+                || i + 1 < w.length && t[i] == w[i + 1] && t[i + 1] == w[i] && t.regionMatches(i + 2, w, i + 2, w.length - i - 2))
+            -1 -> i > 0 && t.regionMatches(i, w, i + 1, t.length - i)
+            1 -> i > 0 && t[i] == t[i - 1] && t.regionMatches(i + 1, w, i, w.length - i)
+            else -> false
+        }
+    }
+
     /** one slip from [k]: variant -> cost (0 for a doubled letter); [structural] gets the swaps and doubled letters */
     private fun edits(k: String, structural: MutableSet<String>?): Map<String, Int> {
         val out = HashMap<String, Int>()
@@ -40,8 +71,31 @@ object TastaTwoSlips {
         return out
     }
 
+    // the rules after a space ask for the same word's list several times
+    private val oneSlips = object : LinkedHashMap<Pair<String, List<String>>, List<String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, List<String>>, List<String>>?) = size > 8
+    }
+    private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** look up [oneSlip] of a word just typed in the background: the rules ask for it when the next word is done */
+    fun prepareOneSlip(typed: String, languages: Collection<String>) {
+        if (typed.length < 2 || typed.length > 24) return
+        val asked = languages.toList()
+        executor.execute { oneSlip(typed, asked) }
+    }
+
     /** the dictionary words of [languages] one slip from [typed] (diacritics ignored), most common form of each */
     fun oneSlip(typed: String, languages: Collection<String>): List<String> {
+        val asked = typed to languages.toList()
+        synchronized(oneSlips) { oneSlips[asked]?.let { return it } }
+        // not kept while a word index is still loading
+        val complete = languages.all { TastaCompletions.isReady(it) }
+        val words = findOneSlip(typed, languages)
+        if (complete) synchronized(oneSlips) { oneSlips[asked] = words }
+        return words
+    }
+
+    private fun findOneSlip(typed: String, languages: Collection<String>): List<String> {
         val key = TastaText.strip(typed)
         if (key.isEmpty() || key.any { it !in 'a'..'z' }) return emptyList()
         val found = LinkedHashMap<String, Pair<String, Int>>()
@@ -56,8 +110,28 @@ object TastaTwoSlips {
         return found.values.map { it.first }
     }
 
+    private val twoSlips = object : LinkedHashMap<Pair<String, List<String>>, List<Candidate>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, List<String>>, List<Candidate>>?) = size > 8
+    }
+
+    /** look up [candidates] of a typo just corrected in the background, for the rules that run when the next word is done */
+    fun prepareCandidates(typed: String, languages: Collection<String>) {
+        if (typed.length < 3 || typed.length > 24) return
+        val asked = languages.toList()
+        executor.execute { candidates(typed, asked) }
+    }
+
     /** words of [languages] up to two slips from [typed], the fewest slips first, then the most common */
     fun candidates(typed: String, languages: Collection<String>): List<Candidate> {
+        val asked = typed to languages.toList()
+        synchronized(twoSlips) { twoSlips[asked]?.let { return it } }
+        val complete = languages.all { TastaCompletions.isReady(it) }
+        val words = findCandidates(typed, languages)
+        if (complete) synchronized(twoSlips) { twoSlips[asked] = words }
+        return words
+    }
+
+    private fun findCandidates(typed: String, languages: Collection<String>): List<Candidate> {
         val key = TastaText.strip(typed)
         if (key.length < 3 || key.any { it !in 'a'..'z' }) return emptyList()
         val found = HashMap<String, Candidate>()

@@ -73,7 +73,7 @@ BeciuBoard checks its GitHub releases about every 6 hours, only on Wi-Fi. A new 
 
 ### Open source glide typing
 
-You can type by sliding your finger across the letters without the closed Google library that HeliBoard needs for this. The decoder was written from scratch and uses the words in the main dictionary. Turn it on under Settings → Gesture Typing.
+You can type by sliding your finger across the letters without the closed Google library that HeliBoard needs for this. The decoder was written from scratch. It works in all the languages your keyboard has on, also mixed in one sentence, as long as the language has a dictionary. It also knows words you saved, and words you typed at least three times. Turn it on under Settings → Gesture Typing.
 
 ## Install
 
@@ -138,4 +138,4 @@ You need the Android SDK and NDK. It builds like any Gradle project:
 
 The code is GPL-3.0, like HeliBoard. See [LICENSE](LICENSE).
 
-The keyboard is based on [HeliBoard](https://github.com/Helium314/HeliBoard), which is based on [OpenBoard](https://github.com/openboard-team/openboard) and the AOSP keyboard. The AOSP code is Apache 2.0 ([LICENSE-Apache-2.0](LICENSE-Apache-2.0)). The BeciuBoard icon (a B made of two stacked keys, with the breve of ă above it) was made for this project and is GPL-3.0 like the code. Some HeliBoard images are CC BY-SA 4.0 ([LICENSE-CC-BY-SA-4.0](LICENSE-CC-BY-SA-4.0)). The Romanian word frequencies come from the OpenSubtitles corpus. The emoji dictionaries (emoji_ro, emoji_en) come from [HeliBoard's dictionary repository](https://codeberg.org/Helium314/aosp-dictionaries) and are built from Unicode CLDR data (Unicode License v3) and Signal's emoji search data (AGPL-3.0).
+The keyboard is based on [HeliBoard](https://github.com/Helium314/HeliBoard), which is based on [OpenBoard](https://github.com/openboard-team/openboard) and the AOSP keyboard. The AOSP code is Apache 2.0 ([LICENSE-Apache-2.0](LICENSE-Apache-2.0)). The BeciuBoard icon (two Bs, one on top of the other, that make one big B, on a normal key layout; its key letters are from Roboto, Apache 2.0) was made for this project and is GPL-3.0 like the code. Some HeliBoard images are CC BY-SA 4.0 ([LICENSE-CC-BY-SA-4.0](LICENSE-CC-BY-SA-4.0)). The Romanian word frequencies come from the OpenSubtitles corpus. The emoji dictionaries (emoji_ro, emoji_en) come from [HeliBoard's dictionary repository](https://codeberg.org/Helium314/aosp-dictionaries) and are built from Unicode CLDR data (Unicode License v3) and Signal's emoji search data (AGPL-3.0).

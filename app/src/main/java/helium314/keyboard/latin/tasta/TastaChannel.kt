@@ -23,7 +23,7 @@ object TastaChannel {
     private const val SWAP = 5
     private val COST = floatArrayOf(1f, 2.6f, 1.3f, 1.6f, 0.7f, 1.1f)
 
-    private fun near(a: Char, b: Char): Boolean {
+    fun near(a: Char, b: Char): Boolean {
         val ra = ROWS.indexOfFirst { a in it }
         val rb = ROWS.indexOfFirst { b in it }
         if (ra < 0 || rb < 0 || abs(ra - rb) > 1) return false
@@ -80,17 +80,28 @@ object TastaChannel {
             2.277f * slips[NEAR] - 4.472f * slips[FAR] - 0.782f * slips[MISSING] - 3.248f * slips[EXTRA] + 0.480f * slips[SWAP]
     }
 
+    /** how much less evidence is enough for [word] when [typed] has two letters swapped or one typed twice */
+    fun clearSlip(typed: String, word: String): Float {
+        val t = key(typed)
+        val k = key(word)
+        if (t.isEmpty() || k.isEmpty()) return 0f
+        val slips = slips(t, k)
+        return if (slips[SWAP] > 0) TastaTune.realWordSwapEasier else if (slips[DOUBLED] > 0) TastaTune.realWordDoubledEasier else 0f
+    }
+
     /**
      * How likely [word] was meant by [typed], which is a word itself (lat: last?), on a log scale, from how common [word]
      * is and how it fits the words around it ([left], [right]: null at the edge of a sentence); null if the counts are
      * not open. [asTyped]: [word] is what was typed, otherwise a word one slip away. A conditional logit fitted on
      * simulated typing over 7000 sentences outside every test set (out/loop-scripts/realword8.py).
      */
-    fun realWordScore(typed: String, word: String, asTyped: Boolean, languages: Collection<String>, left: String?, right: String?): Double? {
+    fun realWordScore(typed: String, word: String, asTyped: Boolean, languages: Collection<String>, left: String?, right: String?,
+                      atMost: Boolean = false): Double? {
         val common = TastaPairs.bestLogProbability(languages, null, word) ?: return null
         val main = TastaPairs.mainLanguage(languages, word)
         val fitsLeft = if (left == null) 0.0 else (TastaPairs.cachedLogProbability(languages, left, word) ?: return null) - common
-        val fitsRight = if (right == null) 0.0 else (TastaPairs.cachedLogProbability(languages, word, right) ?: return null) -
+        val fitsRight = if (right == null) 0.0 else ((if (atMost) TastaPairs.mostLogProbability(languages, word, right)
+            else TastaPairs.cachedLogProbability(languages, word, right)) ?: return null) -
             (TastaPairs.bestLogProbability(languages, null, right) ?: return null)
         var score = 1.066 * common + 1.061 * fitsLeft + 0.873 * fitsRight
         if (left != null && main != TastaPairs.mainLanguage(languages, left)) score += 0.224

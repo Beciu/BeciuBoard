@@ -159,6 +159,21 @@ public interface DictionaryFacilitator {
     /** Tasta: the words stored as following [prev] in the main dictionary of [language] */
     default java.util.List<String> getPairTargetsInLanguage(final String language, final String prev) { return java.util.Collections.emptyList(); }
 
+    /** Tasta: the locales of the dictionaries in use, the main one first */
+    @NonNull default java.util.List<Locale> getLocales() { return java.util.Collections.singletonList(getMainLocale()); }
+
+    /** Tasta: the keyboard corrected words it had already committed ([old] to [corrected], [before] is the context of the
+     *  first one): the history learns what stands there now, if it was going to learn the old words */
+    default void correctUserHistory(@NonNull java.util.List<String> old, @NonNull java.util.List<String> corrected,
+            @NonNull NgramContext before, long timeStampInSeconds, boolean blockPotentiallyOffensive) { }
+
+    /** Tasta: the user saved [word], has it as a contact or typed it at least three times. Never waits. */
+    default boolean isOwnWord(@NonNull String word) { return false; }
+
+    /** Tasta: words of the user (saved ones, contacts, typed ones) that no main dictionary has, with their probability by
+     *  dictionary type; null if they can't be read now. Not for the UI thread. */
+    @Nullable default java.util.Map<String, java.util.Map<String, Integer>> getPersonalWords() { return null; }
+
     /** Tasta: the languages of the dictionaries in use */
     default java.util.List<String> getLanguages() { return java.util.Collections.emptyList(); }
 

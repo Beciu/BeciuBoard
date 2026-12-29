@@ -55,4 +55,18 @@ class ExcludedWordsTest {
         assertTrue(ExcludedWords.pending().isEmpty())
         assertFalse(ctx.prefs().contains("tasta_undo_counts"))
     }
+
+    @Test fun `an undo taken back leaves no trace`() {
+        ExcludedWords.recordUndo(ctx, "vină", "vina")
+        assertTrue(ExcludedWords.isKeptAsTyped("vina"))
+        ExcludedWords.withdrawUndo(ctx)
+        assertFalse(ExcludedWords.isKeptAsTyped("vina"))
+        assertFalse(ExcludedWords.pending().containsKey("vina"))
+        repeat(3) { ExcludedWords.recordUndo(ctx, "vină", "vina") }
+        ExcludedWords.withdrawUndo(ctx) // back to two, not on the list for good
+        assertFalse(ExcludedWords.kept().containsKey("vina"))
+        ExcludedWords.recordUndo(ctx, "Tom", "tom") // only a capital: no undo, and nothing older to take back
+        ExcludedWords.withdrawUndo(ctx)
+        assertTrue(ExcludedWords.pending()["vina"] == 2)
+    }
 }

@@ -206,9 +206,33 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
     }
 
+    // Tasta: where our own last edits left the cursor, until the app reports it. A correction can shorten the text (a little
+    // late -> little late) and the next key lengthen it again before the first report arrives: that report then looks like
+    // the user moving the cursor back, and the word being typed was cut in two (He -> H, e).
+    private static final long OWN_CURSOR_MS = 500;
+    private final java.util.ArrayDeque<long[]> mOwnCursors = new java.util.ArrayDeque<>(); // {position, time}
+
+    private void rememberOwnCursor() {
+        if (mExpectedSelStart < 0 || mExpectedSelStart != mExpectedSelEnd) return;
+        if (!mOwnCursors.isEmpty() && mOwnCursors.getLast()[0] == mExpectedSelStart) return;
+        if (mOwnCursors.size() >= 32) mOwnCursors.removeFirst();
+        mOwnCursors.addLast(new long[] { mExpectedSelStart, SystemClock.uptimeMillis() });
+    }
+
+    /** whether [position] is where one of our edits, not reported yet, left the cursor; it and the ones before it are done */
+    private boolean isOwnCursor(final int position) {
+        final long now = SystemClock.uptimeMillis();
+        while (!mOwnCursors.isEmpty() && now - mOwnCursors.getFirst()[1] > OWN_CURSOR_MS) mOwnCursors.removeFirst();
+        boolean found = false;
+        for (final long[] c : mOwnCursors) if (c[0] == position) { found = true; break; }
+        while (found && mOwnCursors.removeFirst()[0] != position) { /* reports older than this one won't come */ }
+        return found;
+    }
+
     public void endBatchEdit() {
         if (mNestLevel <= 0) Log.e(TAG, "Batch edit not in progress!"); // TODO: exception instead
         if (--mNestLevel == 0 && isConnected()) {
+            rememberOwnCursor();
             mIC.endBatchEdit();
         }
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
@@ -1049,11 +1073,17 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         // This update is "belated" if we are expecting it. That is, mExpectedSelStart and
         // mExpectedSelEnd match the new values that the TextView is updating TO.
         if (mExpectedSelStart == newSelStart && mExpectedSelEnd == newSelEnd) {
+            isOwnCursor(newSelStart); // reported; not the later edits: it can be an older one that ended in the same place
             if (composingSpanEnd - composingSpanStart < mComposingText.length()) {
                 // composing span is smaller than expected, maybe changed by the app (see #1141)
                 // larger composing span is ok, because mComposingText only contains the word up to the cursor
                 return false;
             }
+            return true;
+        }
+        // Tasta: the late report of an edit of ours, the keyboard is already further
+        if (newSelStart == newSelEnd && helium314.keyboard.latin.tasta.TastaTune.lateCursorReports && isOwnCursor(newSelStart)) {
+            if (mExpectedSelStart == oldSelStart) helium314.keyboard.latin.tasta.TastaPerf.event("late cursor report " + newSelStart);
             return true;
         }
         // This update is not belated if mExpectedSelStart and mExpectedSelEnd match the old

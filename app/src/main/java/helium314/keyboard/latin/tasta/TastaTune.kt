@@ -97,6 +97,9 @@ object TastaTune {
     @JvmField var finalAFixMargin = 100
     /** the second look at a / ă with both neighbours known, and how sure it must be (log odds x 100); below it the old rule decides */
     @JvmField var finalASecondLook = true
+    /** the fitted first look (next word unknown); below its margin the older formula decides */
+    @JvmField var finalAFirstLook = true
+    @JvmField var finalAFirstMargin = 50
     @JvmField var finalASecondMargin = 50
     /** unknown words two slips from a common word (TastaTwoSlips): minimum frequency and lead over the next candidate */
     @JvmField var twoSlips = true
@@ -151,10 +154,84 @@ object TastaTune {
     @JvmField var prevShortWords = true
     @JvmField var prevShortRatio = 5f
     @JvmField var prevShortMinPair = 20L
+    @JvmField var shortByEnding = true
+    @JvmField var shortByEndingMargin = 1f
+    /** fata / fața before the final a / ă rule */
+    @JvmField var accentTwinsFirst = true
     /** a respelling the next word rules out is first tried in its other forms (s-a fac -> să fac) */
     @JvmField var shortBeforeRevert = true
     /** the next word also counts with its accents, while it stands without them */
     @JvmField var shortNextSpellings = true
+    /** fata / fața / față decided by both neighbours */
+    @JvmField var accentTwins = true
+    @JvmField var accentTwinsCount = 300L
+    @JvmField var accentTwinsMargin = 0.7f
+    @JvmField var accentTwinsBareMargin = 1.5f
+    /** a common word of the other language between words of one language (Te boss likes) */
+    @JvmField var strayWord = true
+    @JvmField var strayWordMargin = 8f
+    /** strayWord looks at the language of the last words, not only of the one before (Europe si more). out/loop-scripts/ctx6.py */
+    @JvmField var strayContext = true
+    @JvmField var strayInsideMargin = 6f
+    @JvmField var strayConnectingMargin = 9f
+    @JvmField var strayUnseenMargin = 3f
+    /** strayWord counts where the key was hit: a tenth more slips fixed, 0.32 -> 0.18 % of the words mixed in on purpose changed */
+    @JvmField var strayTaps = true
+    @JvmField var strayEvidence = 4f
+    /** TastaGlide: swipes are looked up in all languages of the keyboard, not the main one only */
+    @JvmField var glideAllLanguages = true
+    /** TastaGlide: letters that are no accented plain letter (ł, ß, ø, ı) are swiped over their plain key */
+    @JvmField var glideFold = true
+    /** TastaGlide: the keys of a word must be passed in order, each within glideReach key widths */
+    @JvmField var glideInOrder = true
+    @JvmField var glideReach = 1.3f
+    /** TastaGlide: spread of the mean distance to the ideal path (key widths), of its shape, of the first and last point
+     *  and of the distance to each letter (0: not used); weight of the dictionary's 0-255 frequency */
+    @JvmField var glideSigmaLocation = 0.25f
+    @JvmField var glideSigmaShape = 0.11f
+    @JvmField var glideSigmaEnds = 0.5f
+    @JvmField var glideSigmaKeys = 0f
+    @JvmField var glideFrequency = 0.03f
+    /** TastaGlide: the user's own words can be swiped too; words only typed need this probability in the history
+     *  (once gives none, twice 111, three times 120, four times 125) */
+    @JvmField var glidePersonal = true
+    @JvmField var glideTypedProbability = 115
+    /** TastaGlide: for words of the language being typed right now */
+    @JvmField var glideLanguageBonus = 0.5f
+    /** a chat abbreviation where another word one slip away fits far better than what it stands for
+     *  (nu pt explica: pot; pt tine stays): out/loop-scripts/tx1.py, tx2.py */
+    @JvmField var textingSlip = true
+    @JvmField var textingSlipMargin = 8f
+    @JvmField var textingSlipLead = 2f
+    @JvmField var textingSlipLeast = -6f
+    @JvmField var textingSlipCount = 3000L
+    /** a correction, or an unknown word left as typed, against words one slip away by both neighbours alone (Thnk you:
+     *  Think -> Thank; Ehat a -> What): out/loop-scripts/uk1.py, cp2.py */
+    @JvmField var neighbourSlip = true
+    @JvmField var neighbourSlipMargin = 1.4f
+    @JvmField var neighbourSlipFar = 5f
+    @JvmField var neighbourSlipCount = 1000L
+    @JvmField var neighbourSlipUnknown = true
+    @JvmField var neighbourSlipUnknownLeast = -7f
+    @JvmField var neighbourSlipUnknownCount = 3000L
+    /** a slip in a word that needs a hyphen, typed without it (nan semnal -> n-am): out/loop-scripts/hy2..4.py */
+    @JvmField var hyphenSlip = true
+    @JvmField var hyphenSlipTyped = 3f
+    @JvmField var hyphenSlipCost = 2f
+    @JvmField var hyphenSlipUnseen = 1f
+    /** what a correction costs that is not one slip from the letters (facuo -> făcut), and the margin without a next word */
+    @JvmField var hyphenSlipFar = 5f
+    @JvmField var hyphenSlipEnd = 3f
+    /** the older rule for the same (te time -> the time) checks the word before too */
+    @JvmField var slipFits = true
+    /** content words need more than little ones (bere stays, te -> the) */
+    @JvmField var strayContentMargin = 12f
+    /** a typo corrected to the other language (You raee going); what a second slip costs */
+    @JvmField var strayCorrection = true
+    @JvmField var strayCorrectionSlip = 4f
+    @JvmField var strayCorrectionMargin = 6f
+    @JvmField var strayWordLanguageRatio = 4f
+    @JvmField var strayWordCount = 1000L
     /** in / în decided by the next word where the text switches language */
     @JvmField var inWord = true
     @JvmField var inWordRatio = 20L
@@ -182,6 +259,18 @@ object TastaTune {
     @JvmField var prevNearMiss = true
     @JvmField var prevNearMissRatio = 1.5f
     @JvmField var prevNearMissMargin = 3.0
+    // the last look at a correction (TastaPrevFix.correctionByModel): how much the next word weighs, and by how much another word must win
+    @JvmField var correctionNext = 0.7f
+    @JvmField var keepBritishWords = true
+    @JvmField var splitTogether = true
+    // RichInputConnection.isOwnCursor; the rules that look back leave "no one", "a little" alone (TastaPrevFix.fixNow)
+    @JvmField var lateCursorReports = true
+    @JvmField var splitPairsStay = true
+    @JvmField var correctionNextMargin = 2f
+    // the same for words the decoder did not offer (faote bine: fapte -> foarte): the score they get, how common they must be
+    @JvmField var correctionNewMargin = 4f
+    @JvmField var correctionNewScore = 100000
+    @JvmField var correctionNewCount = 1000
     /** TastaPrevFix: a hyphen respelling that never precedes a common next word is undone (Sami a, not Să-mi a) */
     @JvmField var unpairedRespelling = true
     @JvmField var unpairedExpected = 50
@@ -263,7 +352,35 @@ object TastaTune {
     /** a word left as typed swapped for one a slip away when the words around it are this much likelier with it
      *  (natural log of the odds; TastaPairs), checked once the next word is typed */
     @JvmField var realWord = true
-    @JvmField var realWordMargin = 8f
+    @JvmField var realWordMargin = 9f
+    /** TastaPrevFix.commonWordScore: also between two very common words of one language, by this much, or by the second
+     *  margin if what was typed never stands beside its neighbours */
+    @JvmField var realWordCommon = true
+    @JvmField var realWordCommonMargin = 8f
+    @JvmField var realWordCommonUnseenMargin = 4f
+    /** TastaTaps: where a key was hit counts when a real word may be a slip */
+    @JvmField var tapEvidence = true
+    /** TastaTouch: where this user's fingers land beside the middle of the keys is learned and taken off */
+    @JvmField var touchOffsets = true
+    /** and a tap that is on the next letter only because of it types the letter that was meant */
+    @JvmField var touchKeys = true
+    /** the same for swipes, learned from swipes */
+    @JvmField var swipeOffsets = true
+    /** TastaPrevFix.loneLetter: a letter that is no word, next to a, o, e or i (de p pizza): how much better that one must fit */
+    @JvmField var loneLetter = true
+    @JvmField var loneLetterMargin = 2.5f
+    /** the same when it isn't known where the key was hit */
+    @JvmField var loneLetterBlindMargin = 4f
+    /** TastaPrevFix.ownWord: a word the user uses is harder to change; its probability in the history (three uses: 120) */
+    @JvmField var ownWords = true
+    @JvmField var ownWordProbability = 115
+    @JvmField var ownWordMost = 6f
+    /** at the start of a sentence, if what was typed never stands before the next word. out/loop-scripts/rs5.py */
+    @JvmField var realWordStartMargin = 6f
+    /** if the final check is against the likeliest word, the next ones get their turn (Cad ați: not că, când) */
+    @JvmField var realWordNextBest = true
+    /** a word the keyboard only gave a capital (mae -> Mae) counts as left as typed */
+    @JvmField var realWordCapital = true
     /** TastaPrevFix.realWord: the margin when what was typed pairs with neither neighbour and the fix with both */
     @JvmField var realWordUnseenMargin = 6f
     /** the same when the words on both sides are of the other language than the word now there */
@@ -282,6 +399,12 @@ object TastaTune {
     @JvmField var realWordModelMargin = 3f
     /** TastaPrevFix.realWord: its pick must also score at least as well as what was typed there (the noted psychologist: not note) */
     @JvmField var realWordVeto = true
+    /** and it must speak for the change by this much */
+    @JvmField var realWordAgreement = 1.5f
+    @JvmField var realWordCommonAgreement = 0f
+    /** realWordByModel: this much less than realWordModelMargin for two letters swapped, for one typed twice */
+    @JvmField var realWordSwapEasier = 1f
+    @JvmField var realWordDoubledEasier = 1.5f
     /** and only words seen this often in one language */
     @JvmField var realWordModelCount = 300
     /** completions after a word ranked by how often they follow it (TastaPairs): score = base + slope * ln P */

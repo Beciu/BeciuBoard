@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- BeciuBoard themed icon: the B of two keys and the breve, one colour -->
+<!-- BeciuBoard themed icon: the two Bs in one colour -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
   <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-      android:pathData="M36,36h22a10,10 0,0 1,0 20h-22z M36,59h25.5a10.5,10.5 0,0 1,0 21h-25.5z M48,42h4a4,4 0,0 1,0 8h-4a4,4 0,0 1,0 -8z M48.5,65h7a4.5,4.5 0,0 1,0 9h-7a4.5,4.5 0,0 1,0 -9z"/>
-  <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"
-      android:pathData="M47,28.5Q54,35.5 61,28.5"/>
+      android:pathData="M36.9,26.5H59.85A10.65,10.65 0,0 1,70.5 37.15V37.15A2.7,2.7 0,0 1,67.8 39.85A2.7,2.7 0,0 1,70.5 42.55V42.55A10.65,10.65 0,0 1,59.85 53.2H34.7A1.2,1.2 0,0 1,33.5 52V29.9A3.4,3.4 0,0 1,36.9 26.5zM41.4,31.2H58.45A5.65,5.65 0,0 1,64.1 36.85V36.85A0.9,0.9 0,0 1,63.2 37.75H41.4A0.9,0.9 0,0 1,40.5 36.85V32.1A0.9,0.9 0,0 1,41.4 31.2zM41.4,41.95H63.2A0.9,0.9 0,0 1,64.1 42.85V42.85A5.65,5.65 0,0 1,58.45 48.5H41.4A0.9,0.9 0,0 1,40.5 47.6V42.85A0.9,0.9 0,0 1,41.4 41.95zM34.7,54.8H63.6A10.9,10.9 0,0 1,74.5 65.7V65.7A2.7,2.7 0,0 1,71.8 68.4A2.7,2.7 0,0 1,74.5 71.1V71.1A10.9,10.9 0,0 1,63.6 82H36.9A3.4,3.4 0,0 1,33.5 78.6V56A1.2,1.2 0,0 1,34.7 54.8zM41.4,59.5H62.2A5.9,5.9 0,0 1,68.1 65.4V65.4A0.9,0.9 0,0 1,67.2 66.3H41.4A0.9,0.9 0,0 1,40.5 65.4V60.4A0.9,0.9 0,0 1,41.4 59.5zM41.4,70.5H67.2A0.9,0.9 0,0 1,68.1 71.4V71.4A5.9,5.9 0,0 1,62.2 77.3H41.4A0.9,0.9 0,0 1,40.5 76.4V71.4A0.9,0.9 0,0 1,41.4 70.5z"/>
 </vector>

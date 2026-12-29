@@ -34,6 +34,10 @@ import kotlin.math.max
 object TastaBench {
     private const val TAG = "TASTA_BENCH"
     private val handler = Handler(Looper.getMainLooper())
+    private var biasX = 0f
+    private var biasY = 0f
+    private var biasFlip = 0
+    private var touches = 0
 
     class Receiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -56,13 +60,32 @@ object TastaBench {
                 prefixes = intent.getBooleanExtra("prefixes", false),
                 prefixMax = intent.getIntExtra("premax", 3),
                 natural = intent.getBooleanExtra("natural", false),
+                glide = intent.getStringExtra("glide"),
+                sweep = intent.getStringExtra("sweep"),
             )
+            // a word for the personal dictionary, as its settings page would add it
+            intent.getStringExtra("userword")?.let {
+                android.provider.UserDictionary.Words.addWord(context, it, 250, null, null)
+                Log.i(TAG, "saved word $it")
+                return
+            }
             val lang = intent.getStringExtra("lang")
             // the kept / excluded word lists must not carry over from manual tests
             helium314.keyboard.latin.utils.DeviceProtectedUtils.getSharedPreferences(context).edit()
                 .remove(helium314.keyboard.latin.tasta.ExcludedWords.PREF_KEPT).remove(helium314.keyboard.latin.tasta.ExcludedWords.PREF_EXCLUDED)
                 .remove(helium314.keyboard.latin.tasta.ExcludedWords.PREF_UNDO_COUNTS).commit()
             helium314.keyboard.latin.tasta.ExcludedWords.reload(context)
+            // slips written in the text itself are typed on the middle of the keys: where they were hit says nothing
+            helium314.keyboard.latin.tasta.TastaTune.tapEvidence = p.sigma > 0f
+            helium314.keyboard.latin.tasta.TastaTune.touchOffsets = p.sigma > 0f
+            helium314.keyboard.latin.tasta.TastaTune.swipeOffsets = true
+            helium314.keyboard.latin.tasta.TastaTouch.reset()
+            // a typist whose thumbs land beside the keys, always the same way: to the middle of the keyboard (biasx) and low (biasy)
+            biasX = intent.getFloatExtra("biasx", 0f)
+            biasY = intent.getFloatExtra("biasy", 0f)
+            // every that many taps the phone is held another way: thumbs to the outside, not low
+            biasFlip = intent.getIntExtra("biasflip", 0)
+            touches = 0
             intent.getStringExtra("tune")?.let { helium314.keyboard.latin.tasta.TastaTune.set(it); Log.i(TAG, "tune $it") }
             begin(p, lang, intent.getStringExtra("second"), 0)
         }
@@ -78,6 +101,12 @@ object TastaBench {
                 val ime = latinIME()
                 var subtype = helium314.keyboard.latin.utils.SubtypeSettings.getEnabledSubtypes()
                     .firstOrNull { it.locale().toLanguageTag() == lang }
+                if (subtype == null && p.glide != null) {
+                    subtype = helium314.keyboard.latin.utils.SubtypeSettings.getAllAvailableSubtypes()
+                        .firstOrNull { it.locale().toLanguageTag() == lang }
+                    subtype?.let { helium314.keyboard.latin.utils.SubtypeSettings.addEnabledSubtype(
+                        helium314.keyboard.latin.utils.DeviceProtectedUtils.getSharedPreferences(ime), it) }
+                }
                 if (subtype == null) { Log.e(TAG, "no enabled subtype for $lang"); return }
                 if (second != null) {
                     // multilingual typing: the same keyboard with a second dictionary ("" = none)
@@ -89,14 +118,14 @@ object TastaBench {
                 }
                 Log.i(TAG, "subtype ${subtype.toSettingsSubtype()}")
                 ime.switchToSubtype(subtype)
-                handler.postDelayed({ start(p) }, 1500) // dictionaries load in the background
-            } else start(p)
+                handler.postDelayed({ if (p.glide != null) glide(p, 0) else start(p) }, 1500) // dictionaries load in the background
+            } else if (p.glide != null) glide(p, 0) else start(p)
         }
     }
 
     data class Params(val input: File, val output: File, val sigma: Float, val omit: Float, val swap: Float,
                       val dbl: Float, val noDiacritics: Boolean, val noHyphens: Boolean, val seedEach: Boolean, val seed: Int, val limit: Int, val skip: Int, val delay: Long, val prefixes: Boolean, val prefixMax: Int,
-                      val clear: Boolean, val natural: Boolean = false)
+                      val clear: Boolean, val natural: Boolean = false, val glide: String? = null, val sweep: String? = null)
 
     private val tokenRegex = Regex("""[\p{L}]+(?:['\-][\p{L}]+)*|[.,?!]""")
 
@@ -209,6 +238,125 @@ object TastaBench {
         handler.postDelayed({ runSentence() }, 300)
     }
 
+    // ------------------------------------------------------------------ swipes
+
+    /**
+     * Swipes instead of taps. Lines: "word<TAB>letters of the keys to pass" (glide = "words": the decoder alone), or
+     * words and key letters of a sentence, "w1 w2<TAB>k1 k2" (glide = "text": typed through the whole keyboard).
+     */
+    private fun glide(p: Params, attempt: Int) {
+        val ime = latinIME()
+        val locales = facilitator(ime).locales
+        val decoder = helium314.keyboard.latin.tasta.glide.TastaGlide
+        if (attempt == 0) decoder.prepare(ime, locales)
+        if (!decoder.isReady(locales) && attempt < 120) { handler.postDelayed({ glide(p, attempt + 1) }, 1000); return }
+        val lines = p.input.readLines().filter { it.isNotBlank() }.drop(p.skip).take(p.limit).map { it.split('\t') }
+        val out = p.output.bufferedWriter()
+        Log.i(TAG, "glide ${p.glide} ${lines.size} lines, $locales")
+        fun finish() { out.close(); File(p.output.path + ".done").writeText("ok"); Log.i(TAG, "done -> ${p.output}") }
+        // settings to compare on the same swipes: "a=1,b=2/a=2,b=3"
+        val sweep = p.sweep?.split('/') ?: listOf("")
+        if (p.glide == "words") {
+            var i = 0
+            fun step() {
+                val end = minOf(i + 10, lines.size)
+                while (i < end) {
+                    val (word, path) = lines[i]
+                    val swipe = swipe(path, Random(p.seed * 100003L + i), p.sigma)
+                    for ((n, setting) in sweep.withIndex()) {
+                    if (setting.isNotEmpty()) helium314.keyboard.latin.tasta.TastaTune.set(setting)
+                    val t = System.nanoTime()
+                    val top = swipe?.let { decoder.suggest(it, NgramContext.EMPTY_PREV_WORDS_INFO,
+                        KeyboardSwitcher.getInstance().keyboard!!, locales, null, null).take(5).map { s -> s.word } }
+                    // the first word is kept, right or wrong
+                    top?.firstOrNull()?.let { decoder.stays(it) }
+                    out.write(JSONObject().put("w", word).put("path", path).put("top", top?.let { JSONArray(it) } ?: JSONObject.NULL)
+                        .put("us", (System.nanoTime() - t) / 1000).put("s", n).toString() + "\n")
+                    }
+                    i++
+                }
+                if (i < lines.size) handler.postDelayed({ step() }, p.delay) else finish()
+            }
+            step()
+            return
+        }
+        var line = 0
+        fun sentence() {
+            if (line >= lines.size) { finish(); return }
+            val (text, keys) = lines[line]
+            val paths = keys.split(' ')
+            var w = 0
+            fun word() {
+                if (w >= paths.size) {
+                    val ic = ime.currentInputConnection
+                    ic?.finishComposingText()
+                    val before = ic?.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
+                    out.write(JSONObject().put("sentence", text).put("out", before.substringAfterLast('\n').trim()).toString() + "\n")
+                    out.flush()
+                    ime.onEvent(Event.createSoftwareKeypressEvent(Constants.CODE_ENTER, 0, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false))
+                    line++
+                    handler.postDelayed({ sentence() }, 200)
+                    return
+                }
+                val path = paths[w]
+                val swipe = if (path.toSet().size < 2) null else swipe(path, Random(p.seed * 100003L + line * 100 + w), p.sigma)
+                w++
+                if (swipe == null) { // one key: tapped, like a person would
+                    if (w > 1) tap(ime, ' ')
+                    touch(ime, path[0], Random(1), 0f)
+                    handler.postDelayed({ word() }, 250)
+                    return
+                }
+                val old = ime.mInputLogic.mSuggestedWords
+                ime.onStartBatchInput()
+                ime.onEndBatchInput(swipe)
+                fun wait(n: Int) {
+                    val sw = ime.mInputLogic.mSuggestedWords
+                    if (n > 60 || sw !== old && sw.inputStyle == InputStyle.TAIL_BATCH)
+                        handler.postDelayed({ word() }, 60)
+                    else handler.postDelayed({ wait(n + 1) }, 50)
+                }
+                handler.postDelayed({ wait(0) }, 50)
+            }
+            word()
+        }
+        sentence()
+    }
+
+    /** a finger sliding over the keys of [path]: misses the key centres a bit (sigma, in keys) and cuts the corners */
+    private fun swipe(path: String, rnd: Random, sigma: Float): helium314.keyboard.latin.common.InputPointers? {
+        val kb = KeyboardSwitcher.getInstance().keyboard ?: return null
+        val glide = helium314.keyboard.latin.tasta.glide.TastaGlide
+        val xs = ArrayList<Double>()
+        val ys = ArrayList<Double>()
+        fun key(c: Char) = kb.getKey(c.code)
+            ?: kb.getKey(c.toString().uppercase(latinIME().let { facilitator(it).mainLocale })[0].code)
+            ?: kb.sortedKeys.firstOrNull { k -> k.popupKeys?.any { it.mCode == c.code } == true && c.code > 0x900 }
+        // where a person slides for a letter without a key: its plain form
+        val plain = mapOf('ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'ø' to "o", 'đ' to "d", 'ł' to "l", 'ı' to "i", 'ъ' to "ь")
+        val letters = path.map { c -> if (key(c) != null) c.toString() else plain[c] ?: stripDiacritics(c.toString()) }.joinToString("")
+        for (c in letters) {
+            val k = key(c) ?: return null
+            xs.add(k.x + k.width / 2 + (rnd.nextGaussian() * sigma + biasX) * k.width)
+            ys.add(k.y + k.height / 2 + (rnd.nextGaussian() * sigma * 0.7 + biasY) * k.height)
+        }
+        val px = ArrayList<Double>()
+        val py = ArrayList<Double>()
+        val step = kb.mMostCommonKeyWidth / 5.0
+        for (i in 1 until xs.size) {
+            val n = maxOf(1, (kotlin.math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / step).toInt())
+            for (j in 0 until n) { px.add(xs[i - 1] + (xs[i] - xs[i - 1]) * j / n); py.add(ys[i - 1] + (ys[i] - ys[i - 1]) * j / n) }
+        }
+        px.add(xs.last()); py.add(ys.last())
+        val r = helium314.keyboard.latin.common.InputPointers(px.size)
+        for (i in px.indices) {
+            val m = minOf(2, i, px.size - 1 - i) // rounded corners, exact ends
+            r.addPointer(px.subList(i - m, i + m + 1).average().toInt() - glide.correctionX,
+                py.subList(i - m, i + m + 1).average().toInt() - glide.correctionY, 0, i * 12)
+        }
+        return r
+    }
+
     /** words shown in the strip, typed word included (it is slot 0 when there is one) */
     private fun stripWords(ime: LatinIME, n: Int): List<String> {
         val sw = ime.mInputLogic.mSuggestedWords
@@ -255,8 +403,11 @@ object TastaBench {
             ime.onEvent(Event.createSoftwareKeypressEvent(c.code, 0, x, y, false))
             return c
         }
-        val x = (k.x + k.width / 2 + rnd.nextGaussian() * sigma * k.width).toInt()
-        val y = (k.y + k.height / 2 + rnd.nextGaussian() * sigma * k.height).toInt()
+        val other = biasFlip > 0 && touches++ / biasFlip % 2 == 1
+        val side = (if (c.lowercaseChar() in "qwertasdfgzxcv") 1 else -1) * if (other) -1 else 1
+        val biasY = if (other) 0f else biasY
+        val x = (k.x + k.width / 2 + (rnd.nextGaussian() * sigma + biasX * side) * k.width).toInt()
+        val y = (k.y + k.height / 2 + (rnd.nextGaussian() * sigma + biasY) * k.height).toInt()
         // hit test among letter keys: the key whose edge is closest (0 inside)
         var hit: Key = k
         var best = Int.MAX_VALUE
@@ -268,6 +419,7 @@ object TastaBench {
         }
         // a touch that lands far outside the letter area (space bar, shift) is treated as the aimed key
         if (best > max(k.width, k.height) * max(k.width, k.height) / 4) hit = k
+        else hit = helium314.keyboard.latin.tasta.TastaTouch.aimedKey(kb, hit, x, y) ?: hit
         var code = hit.code
         if (c.isUpperCase()) code = Character.toUpperCase(code)
         ime.onEvent(Event.createSoftwareKeypressEvent(code, 0, x, y, false))

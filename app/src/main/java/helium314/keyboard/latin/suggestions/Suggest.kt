@@ -35,6 +35,7 @@ import helium314.keyboard.latin.tasta.TastaPerf
 import helium314.keyboard.latin.utils.JniUtils
 import helium314.keyboard.latin.tasta.TastaText
 import helium314.keyboard.latin.tasta.TastaRank
+import helium314.keyboard.latin.tasta.TastaTogether
 import helium314.keyboard.latin.tasta.TastaTune
 import helium314.keyboard.latin.tasta.TastaChannel
 import helium314.keyboard.latin.tasta.TastaCompletions
@@ -366,6 +367,21 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             if (capital != null) {
                 suggestionsContainer.removeAll { it.word == capital.word }
                 suggestionsContainer.add(0, capital)
+                hasAutoCorrection = true
+            }
+        }
+        // Tasta: words written together that never are (dece -> de ce, alot -> a lot)
+        if (isCorrectionEnabled && !resultsArePredictions && TastaTune.splitTogether && wordComposer.isComposingWord && !wordComposer.isResumed
+                && !wordComposer.isBatchMode && suggestionsContainer.isNotEmpty()) {
+            val typedNow = capitalizedTypedWord.dropLast(trailingSingleQuotesCount)
+            val words = if (ExcludedWords.isKeptAsTyped(typedNow)) null
+                else TastaTogether.split(typedNow, mDictionaryFacilitator.languages)
+            if (words != null) {
+                val source = suggestionsContainer.firstOrNull { it.sourceDict.mDictType == Dictionary.TYPE_MAIN }?.sourceDict ?: suggestionsContainer[0].sourceDict
+                val info = suggestionsContainer.firstOrNull { it.word == words } ?: SuggestedWordInfo(words, "", suggestionsContainer[0].score,
+                    SuggestedWordInfo.KIND_CORRECTION, source, SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE)
+                suggestionsContainer.removeAll { it.word.equals(words, ignoreCase = true) }
+                suggestionsContainer.add(0, info)
                 hasAutoCorrection = true
             }
         }
@@ -1324,7 +1340,9 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         if (candidate.length < 3 || (candidate.last() != 'a' && candidate.last() != 'ă')) return null
         val prev = if (ngramContext.isNthPrevWordBeginningOfSentence(1)) null
             else ngramContext.getNthPrevWord(1)?.toString()?.takeIf { it.isNotEmpty() }
-        val odds = TastaFinalA.logOdds(candidate, prev, null) ?: return null
+        val first = if (TastaTune.finalAFirstLook) TastaFinalA.firstLook(candidate, prev) else null
+        val odds = first?.takeIf { kotlin.math.abs(it) > TastaTune.finalAFirstMargin }
+            ?: TastaFinalA.logOdds(candidate, prev, null) ?: return null
         val wanted = when {
             odds > TastaTune.finalAMargin -> 'ă'
             odds < -TastaTune.finalAMargin -> 'a'
@@ -1886,7 +1904,8 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         val suggestionResults = if (!JniUtils.sHaveGestureLib) {
             // Tasta: open glide decoder; the built-in native library can't decode gestures
             helium314.keyboard.latin.tasta.glide.TastaGlide.suggest(
-                wordComposer.composedDataSnapshot.mInputPointers, ngramContext, keyboard, mDictionaryFacilitator.mainLocale,
+                wordComposer.composedDataSnapshot.mInputPointers, ngramContext, keyboard,
+                mDictionaryFacilitator.locales, mDictionaryFacilitator.preferredLocale,
                 getNextWordSuggestions(ngramContext, keyboard, inputStyle, settingsValuesForSuggestion)
             )
         } else mDictionaryFacilitator.getSuggestionResults(

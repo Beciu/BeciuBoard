@@ -290,11 +290,20 @@ public final class InputLogic {
 
         // Tasta: the undo chip shown after an autocorrection restores the typed word, same as backspace
         if (suggestionInfo.isKindOf(SuggestedWordInfo.KIND_TASTA_UNDO)) {
-            if (!mLastComposedWord.isRevertableAutoCorrection()) return new InputTransaction(settingsValues,
-                    Event.createSoftwareKeypressEvent(KeyCode.NOT_SPECIFIED, 0, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false),
-                    SystemClock.uptimeMillis(), mSpaceState, getActualCapsMode(settingsValues, keyboardCapsMode));
-            return onCodeInput(settingsValues, Event.createSoftwareKeypressEvent(KeyCode.DELETE, 0,
-                    Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false), keyboardCapsMode, handler);
+            if (!mLastComposedWord.isRevertableAutoCorrection()) {
+                final InputTransaction transaction = new InputTransaction(settingsValues,
+                        Event.createSoftwareKeypressEvent(KeyCode.NOT_SPECIFIED, 0, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false),
+                        SystemClock.uptimeMillis(), mSpaceState, getActualCapsMode(settingsValues, keyboardCapsMode));
+                if (tastaUndoLateFix(settingsValues)) transaction.setRequiresUpdateSuggestions();
+                return transaction;
+            }
+            mTastaUndoChip = true;
+            try {
+                return onCodeInput(settingsValues, Event.createSoftwareKeypressEvent(KeyCode.DELETE, 0,
+                        Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false), keyboardCapsMode, handler);
+            } finally {
+                mTastaUndoChip = false;
+            }
         }
         SuggestedWords suggestedWords = mSuggestedWords;
         String suggestion = suggestionInfo.getWord();
@@ -1168,8 +1177,7 @@ public final class InputLogic {
                             mDictionaryFacilitator, mConnection.getTextBeforeCursor(96, 0), tastaPrev,
                             helium314.keyboard.latin.tasta.TastaPrevFix.getLast());
                     if (fix != null) {
-                        mConnection.deleteTextBeforeCursor(fix.deleteCount);
-                        mConnection.commitText(fix.text, 1);
+                        tastaApplyFix(fix, tastaPrev, helium314.keyboard.latin.tasta.TastaPrevFix.getLast(), settingsValues);
                     }
                     // Tasta: the sentence ends here: its last word has no next word, the word before decides
                     if (codePoint == '.' || codePoint == '!' || codePoint == '?') {
@@ -1177,8 +1185,7 @@ public final class InputLogic {
                                 mDictionaryFacilitator, mConnection.getTextBeforeCursor(96, 0),
                                 helium314.keyboard.latin.tasta.TastaPrevFix.getLast());
                         if (endFix != null) {
-                            mConnection.deleteTextBeforeCursor(endFix.deleteCount);
-                            mConnection.commitText(endFix.text, 1);
+                            tastaApplyFix(endFix, helium314.keyboard.latin.tasta.TastaPrevFix.getLast(), null, settingsValues);
                         }
                     }
                 }
@@ -1269,7 +1276,11 @@ public final class InputLogic {
             } else {
                 // Set punctuation right away. onUpdateSelection will fire but tests whether it is
                 // already displayed or not, so it's okay.
-                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                // Tasta: right after a correction the undo chip is shown here too (is deaf in. -> is dead in.)
+                final SuggestedWords undo = wasComposingWord && settingsValues.needsToLookupSuggestions()
+                        ? withUndoChip(SuggestedWords.getEmptyInstance(), settingsValues) : SuggestedWords.getEmptyInstance();
+                if (undo.isEmpty()) mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                else mSuggestionStripViewAccessor.setSuggestions(undo);
             }
         }
 
@@ -1284,6 +1295,8 @@ public final class InputLogic {
     private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
         mSpaceState = SpaceState.NONE;
         mDeleteCount++;
+        helium314.keyboard.latin.tasta.TastaPrevFix.onDelete();
+        tastaSettleUndo("");
         SettingsValues sv = inputTransaction.getSettingsValues();
 
         // In many cases after backspace, we need to update the shift state. Normally we need
@@ -1493,6 +1506,89 @@ public final class InputLogic {
             }
         }
         return false;
+    }
+
+    /** Tasta: the typed word an autocorrection was just taken back to with backspace, until it is known what follows */
+    private String mTastaUndone = null;
+    private boolean mTastaUndoneKept = false;
+    /** Tasta: the undo comes from the undo chip: always meant */
+    private boolean mTastaUndoChip = false;
+
+    /** Tasta: after an undo by backspace [typed] was written, or more was deleted (""): was the undo meant? */
+    private void tastaSettleUndo(final String typed) {
+        final String undone = mTastaUndone;
+        if (undone == null) return;
+        mTastaUndone = null;
+        if (!undone.equalsIgnoreCase(typed)) helium314.keyboard.latin.tasta.ExcludedWords.withdrawUndo(mLatinIME);
+        else if (mTastaUndoneKept) tastaShowKept(undone);
+    }
+
+    private void tastaShowKept(final CharSequence word) {
+        KeyboardSwitcher.getInstance().showToast(mLatinIME.getString(R.string.tasta_word_kept_toast, word), false);
+    }
+
+    /** Tasta: swap the last words for a correction, in the text and in what the history is about to learn */
+    private void tastaApplyFix(final helium314.keyboard.latin.tasta.TastaPrevFix.Fix fix,
+            @Nullable final helium314.keyboard.latin.tasta.TastaPrevFix.Committed fixed,
+            @Nullable final helium314.keyboard.latin.tasta.TastaPrevFix.Committed following, final SettingsValues settingsValues) {
+        final CharSequence old = mConnection.getTextBeforeCursor(fix.deleteCount, 0);
+        mConnection.deleteTextBeforeCursor(fix.deleteCount);
+        mConnection.commitText(fix.text, 1);
+        if (fixed != null) {
+            helium314.keyboard.latin.tasta.TastaPrevFix.rememberLateFix(fixed.typed, fix.text,
+                    following == null ? null : following.word, mConnection.getTextBeforeCursor(96, 0));
+        }
+        final String after = following == null ? "" : " " + following.word;
+        if (fixed != null && !fixed.typed.isEmpty() && fix.text.endsWith(after)) {
+            final String corrected = fix.text.substring(0, fix.text.length() - after.length());
+            // diacritics and hyphens are what most of these are: a chip each time would be in the way
+            // (nor when the correction put back what was typed: Sami -> să-mi -> Sami)
+            if (!fixed.typed.equalsIgnoreCase(corrected)
+                    && !helium314.keyboard.latin.tasta.TastaText.INSTANCE.isSpellingVariant(fixed.typed, corrected))
+                mTastaLateFix = new String[] { fixed.typed, corrected, after };
+        }
+        if (old == null || old.length() != fix.deleteCount) return;
+        tastaCorrectHistory(old.toString(), fix.text, settingsValues);
+    }
+
+    /** Tasta: the history learns [now], which stands before the cursor, and not [old] */
+    private void tastaCorrectHistory(final String old, final String now, final SettingsValues settingsValues) {
+        final java.util.List<String> words = java.util.Arrays.asList(now.trim().split("\\s+"));
+        mDictionaryFacilitator.correctUserHistory(java.util.Arrays.asList(old.trim().split("\\s+")), words,
+                mConnection.getNgramContextFromNthPreviousWord(settingsValues.mSpacingAndPunctuations, words.size() + 1),
+                TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()), settingsValues.mBlockPotentiallyOffensive);
+    }
+
+    /** Tasta: the last late correction: what was typed, what it became, and the text up to the end of the next word */
+    private volatile String[] mTastaLateFix = null;
+
+    /** Tasta: what follows the late correction in the text (a space, a full stop), or null if it isn't the last thing there */
+    private String tastaAfterLateFix(final String[] late) {
+        if (late == null) return null;
+        final CharSequence text = mConnection.getTextBeforeCursor(96, 0);
+        if (text == null) return null;
+        final String fixed = late[1] + late[2];
+        for (final String end : new String[] { " ", "", ".", ",", "!", "?", ". ", ", ", "! ", "? " })
+            if (text.toString().endsWith(fixed + end)) return end;
+        return null;
+    }
+
+    /** Tasta: put back what was typed before a late correction, and keep it from now on */
+    private boolean tastaUndoLateFix(final SettingsValues settingsValues) {
+        final String[] late = mTastaLateFix;
+        final String end = tastaAfterLateFix(late);
+        mTastaLateFix = null;
+        if (end == null || mWordComposer.isComposingWord()) return false;
+        final String now = late[1] + late[2];
+        final String typed = late[0] + late[2];
+        mConnection.beginBatchEdit();
+        mConnection.deleteTextBeforeCursor(now.length() + end.length());
+        mConnection.commitText(typed, 1);
+        tastaCorrectHistory(now, typed, settingsValues);
+        if (!end.isEmpty()) mConnection.commitText(end, 1);
+        mConnection.endBatchEdit();
+        if (helium314.keyboard.latin.tasta.ExcludedWords.recordUndo(mLatinIME, late[1], late[0])) tastaShowKept(late[0]);
+        return true;
     }
 
     void unlearnWord(String word, SettingsValues settingsValues, DictionaryFacilitator.UnlearnEvent event) {
@@ -2070,9 +2166,13 @@ public final class InputLogic {
         if (!TextUtils.isEmpty(committedWord)) {
             unlearnWord(committedWordString, inputTransaction.getSettingsValues(), DictionaryFacilitator.UnlearnEvent.REVERT);
             // Tasta: count undone autocorrections, stop correcting the typed word after too many
-            if (helium314.keyboard.latin.tasta.ExcludedWords.recordUndo(mLatinIME, committedWordString, originallyTypedWord)) {
-                KeyboardSwitcher.getInstance().showToast(
-                        mLatinIME.getString(R.string.tasta_word_kept_toast, originallyTypedWord), false);
+            final boolean kept = helium314.keyboard.latin.tasta.ExcludedWords.recordUndo(mLatinIME, committedWordString, originallyTypedWord);
+            if (!mTastaUndoChip) {
+                // a backspace: an undo only if the word is then left as it was typed (tastaSettleUndo)
+                mTastaUndone = originallyTypedWord.toString();
+                mTastaUndoneKept = kept;
+            } else if (kept) {
+                tastaShowKept(originallyTypedWord);
             }
         }
         final String stringToCommit = originallyTypedWord +
@@ -2542,8 +2642,19 @@ public final class InputLogic {
      */
     private void commitChosenWord(SettingsValues settingsValues, String chosenWord,
                                   @Nullable SuggestedWordInfo chosenWordInfo, int commitType, String separatorString) {
+        mTastaLateFix = null;
+        tastaSettleUndo(mWordComposer.isComposingWord() ? mWordComposer.getTypedWord() : "");
+        if (mWordComposer.isComposingWord()) {
+            // Tasta: deleted after a late correction and typed again: that is an undo, the word stays as typed
+            final String typedAgain = mWordComposer.getTypedWord();
+            final String changedTo = helium314.keyboard.latin.tasta.TastaPrevFix.retyped(typedAgain, mConnection.getTextBeforeCursor(96, 0));
+            if (changedTo != null && helium314.keyboard.latin.tasta.ExcludedWords.recordUndo(mLatinIME, changedTo, typedAgain)) {
+                tastaShowKept(typedAgain);
+            }
+        }
         helium314.keyboard.latin.tasta.TastaPrevFix.record(chosenWord,
-                mWordComposer.isComposingWord() ? mWordComposer.getTypedWord() : "", mSuggestedWords, commitType);
+                mWordComposer.isComposingWord() ? mWordComposer.getTypedWord() : "", mSuggestedWords, commitType,
+                helium314.keyboard.latin.tasta.TastaTaps.of(mWordComposer, KeyboardSwitcher.getInstance().getKeyboard()));
         long startTimeMillis = 0;
         if (DebugFlags.DEBUG_ENABLED) {
             startTimeMillis = SystemClock.elapsedRealtime();
@@ -2701,11 +2812,14 @@ public final class InputLogic {
      * prediction), so one tap restores it. Gone as soon as the next letter is typed.
      */
     private SuggestedWords withUndoChip(final SuggestedWords suggestedWords, final SettingsValues settingsValues) {
-        if (mWordComposer.isComposingWord() || !settingsValues.mBackspaceRevertsAutocorrect
-                || suggestedWords.getClass() != SuggestedWords.class
-                || !mLastComposedWord.isRevertableAutoCorrection())
-            return suggestedWords;
-        final String typed = mLastComposedWord.mTypedWord;
+        if (mWordComposer.isComposingWord() || suggestedWords.getClass() != SuggestedWords.class) return suggestedWords;
+        final String[] late = mTastaLateFix;
+        final String typed;
+        if (settingsValues.mBackspaceRevertsAutocorrect && mLastComposedWord.isRevertableAutoCorrection())
+            typed = mLastComposedWord.mTypedWord;
+        else if (tastaAfterLateFix(late) != null) // the word before it was changed: is deaf in -> is dead in
+            typed = late[0];
+        else return suggestedWords;
         final ArrayList<SuggestedWordInfo> list = new ArrayList<>(suggestedWords.getSuggestedWordInfoList());
         list.removeIf(info -> typed.equals(info.getWord()));
         list.add(Math.min(1, list.size()), new SuggestedWordInfo(typed, "", 0, SuggestedWordInfo.KIND_TASTA_UNDO,

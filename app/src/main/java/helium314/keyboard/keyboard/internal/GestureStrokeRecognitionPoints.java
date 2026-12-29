@@ -199,15 +199,11 @@ public final class GestureStrokeRecognitionPoints {
     private void appendPoint(final int x, final int y, final int time) {
         final int lastIndex = getLength() - 1;
         // The point that is created by {@link duplicateLastPointWith(int)} may have later event
-        // time than the next {@link MotionEvent}. To maintain the monotonicity of the event time,
-        // drop the successive point here.
-        if (lastIndex >= 0 && mEventTimes.get(lastIndex) > time) {
-            Log.w(TAG, String.format(Locale.US, "[%d] drop stale event: %d,%d|%d last: %d,%d|%d", mPointerId,
-                    x, y, time, mXCoordinates.get(lastIndex), mYCoordinates.get(lastIndex),
-                    mEventTimes.get(lastIndex)));
-            return;
-        }
-        mEventTimes.add(time);
+        // time than the next {@link MotionEvent}: when the UI thread was busy, all the events that
+        // waited are older. Tasta: they used to be dropped, which cut the end of the swipe off
+        // ("hell" for "hello"). Keep them, with the time of the last point so that time never goes back.
+        final int lastTime = lastIndex >= 0 ? mEventTimes.get(lastIndex) : time;
+        mEventTimes.add(Math.max(time, lastTime));
         mXCoordinates.add(x);
         mYCoordinates.add(y);
     }

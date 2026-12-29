@@ -151,16 +151,23 @@ object DictionaryInfoUtils {
     }
 
     // actually we could extract assets dicts to unprotected storage
+    // Tasta: copied under another name and renamed when it is complete. Written in place, a dictionary cut short (the app was
+    // updated or killed during the copy) looked like a finished one, and reading it crashed the keyboard at every start;
+    // so did a second thread that read the file while the first was still writing it.
+    @Synchronized
     fun extractAssetsDictionary(dictionaryFileName: String, locale: Locale, context: Context): File? {
         val cacheDir = getCacheDirectoryForLocale(locale, context) ?: return null
         val targetFile = File(cacheDir, "${dictionaryFileName.substringBefore("_")}.dict")
+        if (targetFile.isFile) return targetFile // another thread was faster
+        val temporary = File(context.cacheDir, "extracting_${locale.toLanguageTag()}_$dictionaryFileName")
         try {
-            FileUtils.copyStreamToNewFile(
-                context.assets.open(ASSETS_DICTIONARY_FOLDER + File.separator + dictionaryFileName),
-                targetFile
-            )
+            context.assets.open(ASSETS_DICTIONARY_FOLDER + File.separator + dictionaryFileName).use {
+                FileUtils.copyStreamToNewFile(it, temporary)
+            }
+            if (!temporary.renameTo(targetFile)) throw IOException("could not rename $temporary")
         } catch (e: IOException) {
             Log.e(TAG, "Could not extract assets dictionary $dictionaryFileName", e)
+            temporary.delete()
             return null
         }
         return targetFile
