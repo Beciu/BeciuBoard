@@ -14,6 +14,7 @@ import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.suggestions.SuggestedWordInfo
 import helium314.keyboard.latin.suggestions.SuggestionResults
 import helium314.keyboard.latin.tasta.ExcludedWords
+import helium314.keyboard.latin.tasta.TastaPairs
 import helium314.keyboard.latin.tasta.TastaText
 import helium314.keyboard.latin.tasta.TastaTouch
 import helium314.keyboard.latin.tasta.TastaTune
@@ -453,14 +454,27 @@ object TastaGlide {
                         (dStart * dStart + dEnd * dEnd) / (2 * sigmaEnds * sigmaEnds) -
                         (shape * shape) / (2 * sigmaShape * sigmaShape) -
                         (if (sigmaKeys > 0) missed / (2 * sigmaKeys * sigmaKeys) else 0f) +
-                        TastaTune.glideFrequency * list.freqs[w] + languageBonus
+                        0f
+                val shapeScore = logp
+                logp += TastaTune.glideFrequency * list.freqs[w] + languageBonus
                 contextBonus[word.lowercase(used[0])]?.let { logp += it }
-                scored.add(Candidate(word, logp, list.offensive[w], index, w))
+                scored.add(Candidate(word, logp, list.offensive[w], index, w, shapeScore))
             }
         }
         checkedAll += checked
         }
         scored.sortByDescending { it.score }
+        rescore(scored, used, preferred.takeIf { active.size > 1 }, ngramContext, nextWords)
+        if (helium314.keyboard.latin.BuildConfig.DEBUG && TastaTune.glideDump) {
+            val line = scored.take(40).joinToString(" ") { c ->
+                val own = c.index.list === personal
+                c.word + "|" + "%.2f".format(Locale.US, c.shape) +
+                        "|" + c.index.list.freqs[c.number] + "|" + (if (own) "own" else c.index.list.locale.language) +
+                        "|" + "%.2f".format(Locale.US, contextBonus[c.word.lowercase(used[0])] ?: 0f)
+            }
+            // logcat cuts lines at 4000 bytes
+            Log.i("TastaGlideDump", ("${ngramContext.getNthPrevWord(1)}|${ngramContext.isNthPrevWordBeginningOfSentence(1)}|$preferred $line").take(3000))
+        }
         val seen = HashSet<String>()
         var added = 0
         val offered = ArrayList<Candidate>(RESULTS)
@@ -481,6 +495,40 @@ object TastaGlide {
                     "checked=$checkedAll ${(System.nanoTime() - started) / 1000} us top=${scored.take(5).joinToString { it.word + "%.1f".format(it.score) }}")
         return results
     }
+
+    /**
+     * The best of [scored] again, with how well they follow the word before in the pair tables, in place of the
+     * dictionaries' next words and the frequency. Only if all the languages have a table.
+     */
+    private fun rescore(scored: ArrayList<Candidate>, used: List<Locale>, preferred: Locale?, ngramContext: NgramContext,
+                        nextWords: Collection<SuggestedWordInfo>?) {
+        val weight = TastaTune.glideLeft
+        if (weight <= 0f || scored.size < 2) return
+        val languages = used.map { it.language }.distinct()
+        languages.forEach { TastaPairs.prepare(it) }
+        if (!languages.all { TastaPairs.isReady(it) }) return
+        val left = if (ngramContext.isNthPrevWordBeginningOfSentence(1)) null
+            else ngramContext.getNthPrevWord(1)?.toString()?.lowercase()?.takeIf { it.isNotEmpty() }
+        // what this user wrote after that word before
+        val typedBefore = HashSet<String>()
+        nextWords?.forEach { if (it.sourceDict.mDictType == Dictionary.TYPE_USER_HISTORY) typedBefore.add(it.word.lowercase(used[0])) }
+        val best = ArrayList<Candidate>(RESCORED)
+        for (c in scored.subList(0, min(RESCORED, scored.size))) {
+            val own = c.index.list === personal
+            val fit = TastaPairs.fit(languages, left, c.word) ?: return
+            best.add(c.copy(score = c.shape + (if (!own && c.index.list.locale == preferred) TastaTune.glideLanguageBonus else 0f)
+                    + weight * (if (own) max(fit, OWN_WORD_FIT) else fit).toFloat()
+                    + 0.001f * c.index.list.freqs[c.number] // the same word with and without a capital
+                    + if (c.word.lowercase(used[0]) in typedBefore) TYPED_BEFORE_BONUS else 0f))
+        }
+        best.sortByDescending { it.score }
+        scored.clear()
+        scored.addAll(best)
+    }
+    private const val RESCORED = 40
+    /** ln P of a word of the user's own: about that of the 3000th most common word */
+    private const val OWN_WORD_FIT = -10.0
+    private const val TYPED_BEFORE_BONUS = 1f
 
     /** the words of [active] and of the user on the keys of [keyboard], or null if it has no letters */
     private fun wordIndexes(keyboard: Keyboard, used: List<Locale>, active: List<WordList>): List<WordIndex>? = synchronized(this) {
@@ -503,18 +551,21 @@ object TastaGlide {
         runCatching { wordIndexes(keyboard, locales, active) }.onFailure { Log.w(TAG, "warm-up failed", it) }
     }
 
-    private data class Candidate(val word: String, val score: Float, val offensive: Boolean, val index: WordIndex, val number: Int)
+    private data class Candidate(val word: String, val score: Float, val offensive: Boolean, val index: WordIndex, val number: Int, val shape: Float)
 
     /** a swipe as it was read (without the offset [x], [y], in keys) and the words it can be */
     private class Swipe(val points: FloatArray, val x: Float, val y: Float, val words: List<Candidate>)
     @Volatile private var last: Swipe? = null
 
-    /** [word] stays in the text: if the last swipe can be it, learn how far beside its keys the finger went */
+    /**
+     * [word] stays in the text: if the last swipe can be it, learn how far beside its keys the finger went. The words
+     * the swipe can be, with their scores, best first; null if [word] is not one of them.
+     */
     @JvmStatic
-    fun stays(word: String) {
-        val swipe = last ?: return
+    fun stays(word: String): List<Pair<String, Float>>? {
+        val swipe = last ?: return null
         last = null
-        val c = swipe.words.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return
+        val c = swipe.words.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return null
         val map = c.index.map
         val path = c.index.idealPath(c.number)
         var dx = 0f
@@ -523,6 +574,7 @@ object TastaGlide {
         dx = dx / (N * map.keyWidth) + swipe.x
         dy = dy / (N * map.keyHeight) + swipe.y
         if (hypot(dx, dy) < MOST_BESIDE) TastaTouch.learnSwipe(map.sideways, dx, dy)
+        return swipe.words.map { it.word to it.score }
     }
     /** in keys: further than this it was another word */
     private const val MOST_BESIDE = 0.8f

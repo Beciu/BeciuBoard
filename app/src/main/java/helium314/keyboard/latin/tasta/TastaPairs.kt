@@ -281,6 +281,19 @@ object TastaPairs {
             ln((minOf(c, prev) + SMOOTHING * ((c + 0.5) / total)) / (prev + SMOOTHING))
         }.maxOrNull()
 
+    /**
+     * how well [word] fits after [previous] (null: after anything), for choosing between words that were swiped: no
+     * worse than [SWITCH] below what it is after anything, as people switch languages in the middle of a sentence. A
+     * word no table has (the user's own) counts as a rare one. Null if a table is not open.
+     */
+    fun fit(languages: Collection<String>, previous: String?, word: String): Double? {
+        if (languages.isEmpty() || !languages.all { isReady(it) }) return null
+        val alone = bestLogProbability(languages, null, word) ?: return null
+        if (previous == null) return alone
+        return maxOf(alone - SWITCH, bestLogProbability(languages, previous, word) ?: return null)
+    }
+    private const val SWITCH = 4.0
+
     /** the best of [logProbability] over [languages] (mixed typing: each pair in whichever language has it) */
     fun bestLogProbability(languages: Collection<String>, previous: String?, word: String): Double? =
         languages.mapNotNull { logProbability(it, previous, word) }.maxOrNull()

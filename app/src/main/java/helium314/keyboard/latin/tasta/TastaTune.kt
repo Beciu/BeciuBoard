@@ -366,6 +366,13 @@ object TastaTune {
     @JvmField var touchKeys = true
     /** the same for swipes, learned from swipes */
     @JvmField var swipeOffsets = true
+    /** swipes: how much the word before counts (0: the dictionaries' next words and the frequency instead), see
+     *  out/loop-scripts/swc2.py */
+    @JvmField var glideLeft = 0.3f
+    /** and the word after, when the word before it is chosen again; 0: it stays */
+    @JvmField var glideRight = 0.4f
+    /** debug: log what each swipe can be, with the parts of the scores (out/loop-scripts/swc*.py) */
+    @JvmField var glideDump = false
     /** TastaPrevFix.loneLetter: a letter that is no word, next to a, o, e or i (de p pizza): how much better that one must fit */
     @JvmField var loneLetter = true
     @JvmField var loneLetterMargin = 2.5f

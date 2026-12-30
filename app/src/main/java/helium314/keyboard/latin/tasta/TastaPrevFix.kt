@@ -39,6 +39,8 @@ object TastaPrevFix {
         @JvmField val meaning: List<String>? = null,
         /** where its keys were hit */
         @JvmField val taps: TastaTaps? = null,
+        /** it was swiped and nobody picked it: the words the swipe can be, with their scores */
+        @JvmField val swiped: List<Pair<String, Float>>? = null,
     )
 
     class Alternative(@JvmField val word: String, @JvmField val score: Int, @JvmField val language: String?)
@@ -51,7 +53,7 @@ object TastaPrevFix {
     @JvmOverloads
     fun record(word: String, typed: String, suggestions: SuggestedWords?, commitType: Int, taps: TastaTaps? = null) {
         if (TastaTune.touchOffsets) taps?.learn(typed, word)
-        helium314.keyboard.latin.tasta.glide.TastaGlide.stays(word)
+        val swiped = helium314.keyboard.latin.tasta.glide.TastaGlide.stays(word)
         val fixable = (commitType == LastComposedWord.COMMIT_TYPE_DECIDED_WORD
                 || commitType == LastComposedWord.COMMIT_TYPE_USER_TYPED_WORD)
                 && typed.isNotEmpty() && !ExcludedWords.isKeptAsTyped(typed)
@@ -90,7 +92,8 @@ object TastaPrevFix {
         }
         last = Committed(word, typed, variants.toList(), fixable && variants.isNotEmpty(), respelled, slips.toList(), fixable, alternatives,
             if (commitType != LastComposedWord.COMMIT_TYPE_MANUAL_PICK && commitType != LastComposedWord.COMMIT_TYPE_CANCEL_AUTO_CORRECT
-                && word == typed) ExcludedWords.textingMeaning(typed) else null, taps)
+                && word == typed) ExcludedWords.textingMeaning(typed) else null, taps,
+            swiped.takeIf { commitType == LastComposedWord.COMMIT_TYPE_USER_TYPED_WORD || commitType == LastComposedWord.COMMIT_TYPE_DECIDED_WORD })
     }
 
     /** spellings no Romanian word has, kept in the dictionary from subtitles: â first or last (sâ), î- (î-mi) */
@@ -150,6 +153,70 @@ object TastaPrevFix {
     }
 
     class Fix(@JvmField val deleteCount: Int, @JvmField val text: String)
+
+    /**
+     * [prev] was swiped and the word after it, [current], is known now: the word that fits both the swipe and its
+     * neighbours best (how son can -> how soon can). Null if that is the one that stands there.
+     */
+    @JvmStatic
+    fun fixSwiped(dictionaries: DictionaryFacilitator, before: CharSequence?, prev: Committed?, current: Committed?): Fix? {
+        val t = TastaPerf.start()
+        val result = fixSwipedNow(dictionaries, before, prev, current)
+        TastaPerf.end("pf-swiped", t)
+        return result
+    }
+
+    private fun fixSwipedNow(dictionaries: DictionaryFacilitator, before: CharSequence?, prev: Committed?, current: Committed?): Fix? {
+        val weight = TastaTune.glideRight
+        val words = prev?.swiped ?: return null
+        if (weight <= 0f || TastaTune.glideLeft <= 0f || current == null || before == null || ' ' in current.word || current.word.isEmpty()) return null
+        val tail = prev.word + " " + current.word
+        if (!standsAtEnd(before, tail)) return null
+        val shown = betterSwiped(dictionaries, prev, words, current.word, weight) ?: return null
+        return Fix(tail.length, shown + " " + current.word)
+    }
+
+    private fun standsAtEnd(text: CharSequence, tail: String) =
+        text.endsWith(tail) && (text.length == tail.length || text[text.length - tail.length - 1].isWhitespace())
+
+    /**
+     * The same while [next] has just been swiped and isn't in the text yet: [before] ends with the last word and a space.
+     * That word stays open: it is looked at again when [next] is finished, which may be another word by then.
+     */
+    @JvmStatic
+    fun fixSwipedBefore(dictionaries: DictionaryFacilitator, before: CharSequence?, next: String): Fix? {
+        val prev = last ?: return null
+        val words = prev.swiped ?: return null
+        val weight = TastaTune.glideRight
+        if (weight <= 0f || TastaTune.glideLeft <= 0f || before == null || next.isEmpty() || ' ' in next || !standsAtEnd(before, prev.word + " ")) return null
+        val shown = betterSwiped(dictionaries, prev, words, next, weight) ?: return null
+        rememberLateFix(prev.typed, shown, null, before.toString().removeSuffix(prev.word + " ") + shown)
+        last = Committed(shown, prev.typed, emptyList(), false, swiped = words)
+        return Fix(prev.word.length + 1, "$shown ")
+    }
+
+    private fun betterSwiped(dictionaries: DictionaryFacilitator, prev: Committed, words: List<Pair<String, Float>>, nextWord: String, weight: Float): String? {
+        if (ExcludedWords.isKeptAsTyped(prev.word)) return null
+        val languages = dictionaries.languages.distinct()
+        if (!languages.all { TastaPairs.isReady(it) }) return null
+        val next = nextWord.lowercase()
+        val now = words.firstOrNull { it.first.equals(prev.word, ignoreCase = true) } ?: return null
+        var best = now.first
+        var most = now.second + weight * (TastaPairs.fit(languages, now.first.lowercase(), next) ?: return null)
+        for ((word, score) in words) {
+            if (word.equals(prev.word, ignoreCase = true)) continue
+            // no word fits before the next one better than this: most words are out without reading their pairs
+            val limit = TastaPairs.mostLogProbability(languages, word, next) ?: return null
+            if (score + weight * maxOf(limit, TastaPairs.fit(languages, null, next) ?: return null) <= most) continue
+            val v = score + weight * (TastaPairs.fit(languages, word.lowercase(), next) ?: return null)
+            if (v > most) { most = v; best = word }
+        }
+        if (best == now.first) return null
+        val capital = prev.word[0].isUpperCase() && !now.first[0].isUpperCase()
+        val shown = if (capital) best.replaceFirstChar { it.uppercaseChar() } else best
+        if (TastaTune.glideDump) android.util.Log.i("TastaPrevFix", "swiped ${prev.word} -> $shown before $next")
+        return shown
+    }
 
     /**
      * The previous word left as typed, swapped for a word one slip away (TastaTwoSlips.oneSlip) when the word before

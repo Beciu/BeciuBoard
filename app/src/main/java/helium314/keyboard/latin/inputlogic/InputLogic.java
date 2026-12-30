@@ -2534,6 +2534,15 @@ public final class InputLogic {
             insertAutomaticSpaceIfOptionsAndTextAllow(settingsValues);
             mSpaceState = SpaceState.NONE;
         }
+        // Tasta: the word before was swiped too: now that this one is known, it may be another word
+        final helium314.keyboard.latin.tasta.TastaPrevFix.Fix fix = helium314.keyboard.latin.tasta.TastaPrevFix.fixSwipedBefore(
+                mDictionaryFacilitator, mConnection.getTextBeforeCursor(96, 0), batchInputText);
+        if (fix != null) {
+            final CharSequence old = mConnection.getTextBeforeCursor(fix.deleteCount, 0);
+            mConnection.deleteTextBeforeCursor(fix.deleteCount);
+            mConnection.commitText(fix.text, 1);
+            if (old != null && old.length() == fix.deleteCount) tastaCorrectHistory(old.toString(), fix.text, settingsValues);
+        }
         mWordComposer.setBatchInputWord(batchInputText);
         enterInlineEmojiSearchIfNeeded(batchInputText.codePointAt(0), settingsValues);
         setComposingTextInternal(batchInputText, 1);
@@ -2652,6 +2661,7 @@ public final class InputLogic {
                 tastaShowKept(typedAgain);
             }
         }
+        final helium314.keyboard.latin.tasta.TastaPrevFix.Committed tastaBefore = helium314.keyboard.latin.tasta.TastaPrevFix.getLast();
         helium314.keyboard.latin.tasta.TastaPrevFix.record(chosenWord,
                 mWordComposer.isComposingWord() ? mWordComposer.getTypedWord() : "", mSuggestedWords, commitType,
                 helium314.keyboard.latin.tasta.TastaTaps.of(mWordComposer, KeyboardSwitcher.getInstance().getKeyboard()));
@@ -2708,6 +2718,13 @@ public final class InputLogic {
         // LastComposedWord#didCommitTypedWord by string equality of the remembered
         // strings.
         mLastComposedWord = mWordComposer.commitWord(commitType, chosenWord, separatorString, ngramContext);
+        // Tasta: the word before was swiped: now that the next one is known, it may be another word
+        if (tastaBefore != null && tastaBefore.swiped != null) {
+            final helium314.keyboard.latin.tasta.TastaPrevFix.Committed tastaNow = helium314.keyboard.latin.tasta.TastaPrevFix.getLast();
+            final helium314.keyboard.latin.tasta.TastaPrevFix.Fix fix = helium314.keyboard.latin.tasta.TastaPrevFix.fixSwiped(
+                    mDictionaryFacilitator, mConnection.getTextBeforeCursor(96, 0), tastaBefore, tastaNow);
+            if (fix != null) tastaApplyFix(fix, tastaBefore, tastaNow, settingsValues);
+        }
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = SystemClock.elapsedRealtime() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "
